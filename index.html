@@ -836,6 +836,11 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
 .fnext{width:100%;text-align:left;border-radius:18px;padding:12px 14px;background:var(--glass);border:1px solid var(--gb)}
 .fnext b{display:block;font-size:17px;margin-top:2px}.fnext span{font-size:13px;color:var(--m)}
 .fdone .fbar{width:100%;flex-wrap:wrap}
+.ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 6px);z-index:60;width:38px;height:38px;border-radius:50%;background:var(--s);border:1px solid var(--ln);box-shadow:0 6px 18px -6px #0008;transform:translate(-50%,-60px);opacity:0;transition:transform .25s,opacity .25s;pointer-events:none;display:flex;align-items:center;justify-content:center}
+.ptr i{width:18px;height:18px;border-radius:50%;border:2.5px solid var(--m);border-top-color:transparent}
+.ptr.go i{border-color:var(--a);border-top-color:transparent}
+.ptr.spin{opacity:1}.ptr.spin i{border-color:var(--a);border-top-color:transparent;animation:ptrspin .7s linear infinite}
+@keyframes ptrspin{to{transform:rotate(360deg)}}
 </style>
 </head>
 <body>
@@ -1205,6 +1210,8 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   function wKey(d) { return dKey(monday(new Date(d))); }
   function keepWeek(list) {
     list.forEach(function (h) { homeDays[dKey(h.day)] = h; });
+    // just tapped "I'm up": an older answer from the server must not bring back the waiting card
+    if (wokeLocalAt && Date.now() - wokeLocalT < 120e3) { var ht = homeDays[dKey(new Date())]; if (ht && ht.blocks && ht.blocks.some(function (b) { return b.type === 'routinewait'; })) wakeLocal(wokeLocalAt); }
     var lo = addD(monday(new Date()), -14), hi = addD(monday(new Date()), 21);
     Object.keys(homeDays).forEach(function (k) { var d = new Date(homeDays[k].day); if (d < lo || d >= hi) delete homeDays[k]; });
     remember('days', homeDays);
@@ -1355,7 +1362,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   // What you do shows on this phone at once; the server is told in the background and its copy replaces ours when it comes back.
   // Each change is kept for 2 minutes, so an older copy from the server that is still on its way can't undo it.
   var PEND = [], MARK = {};   // PEND: {b, rid, t} things just added or edited; MARK[key] = {done|hide|snz, t}
-  function markHome(key, m) { m.t = Date.now(); MARK[key] = m; }
+  function markHome(key, m) { m.t = Date.now(); MARK[key] = m; if (m.done || m.hide) focGone(key); }
   function blkKey(b) { return b.type === 'reminder' ? 'rem:' + b.id : b.type === 'suggestion' ? 'sug:' + b.id : b.key; }
   function sameBlk(x, b) { return x.type === b.type && x.title === b.title && Math.abs(new Date(x.start) - new Date(b.start)) < 60000; }
   function overlay(h) {
@@ -1535,7 +1542,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   function quiet() { /* the Google side may not have this yet: the phone keeps working without it */ }
   loaders.now = function () {
     renderGoals();
-    if (cache.now) renderNow(cache.now);
+    if (cache.now) renderNow(cache.now); else if (FOC) renderNow({ cards: nowCards });
     call('apiNow').then(function (r) { if (!busy) { remember('now', r); renderNow(r); } }).catch(fail);
     if (!FOC) call('apiFocusToday').then(function (t) { if (t && t.todayMin >= (focToday.todayMin || 0)) { focKeepToday(t); if (!FOC && !focDone && !focBreak && current === 'now') drawPicker(); } }).catch(quiet);
   };
@@ -1550,13 +1557,14 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
     if (r.woke !== undefined) showWoke(r.woke);
     if (r.stats) renderStats(r.stats);
     nowCards = r.cards || [];
+    if (FOC && (FOC.doneElsewhere || (FOC.kind === 'reminder' && FOC.id && typeof remDone !== 'undefined' && remDone[FOC.id]))) { endFocus(true, true); return; }
     if (FOC) { if (!$('f-run')) drawFocus(); return; }
     if (focDone) return drawDone();
     if (focBreak) return drawBreak();
     drawPicker();
   }
   function focItems() {
-    var out = nowCards.filter(function (c) { return c.type !== 'suggestion'; }).map(function (c) {
+    var out = nowCards.filter(function (c) { return c.type !== 'suggestion' && !cardGone(c); }).map(function (c) {
       var meta = c.type === 'event' ? (new Date(c.start) <= new Date() ? 'Happening now' : 'Event · ' + hm(c.start)) :
         c.type === 'reminder' ? (c.missed ? 'Missed · was ' + hm(c.start) : 'Reminder · ' + hm(c.start)) :
         c.type === 'routine' ? (c.routine || 'Morning') + ' routine · ' + c.dur + ' min' :
@@ -1708,15 +1716,15 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
     if (a === 'stop') { endFocus(false); focDone = null; drawPicker(); toast('Stopped. Pick what is next'); }
   }
   /** Ends the session: logs the minutes, and when done=true also ticks the task off everywhere. */
-  function endFocus(done) {
+  function endFocus(done, elsewhere) {
     var f = FOC, mins = Math.round(fElapsed() / 60e3), pts = mins >= 1 ? Math.min(20, 5 + Math.floor(mins / 5)) : 0;
     FOC = null; focSave();
     focKeepToday({ todayMin: (focToday.todayMin || 0) + mins, todayCount: (focToday.todayCount || 0) + (mins >= 1 ? 1 : 0) });
-    var gain = pts + (done ? f.xp : 0);
-    if (done) {
+    var gain = pts + (done && !elsewhere ? f.xp : 0);
+    if (done && !elsewhere) {
       if (f.key) {
         if (f.kind === 'reminder' && f.id) remDone[f.id] = 1;
-        markHome(f.key, f.kind === 'event' || f.kind === 'routine' ? { done: 1 } : { hide: 1 }); homeShown = '';
+        markHome(f.key, f.kind === 'event' || f.kind === 'routine' ? { done: 1 } : { hide: 1 }); homeShown = ''; DONEK[f.key] = Date.now();
         nowCards = nowCards.filter(function (x) { return x.key !== f.key; });
         busy = true;
         call('apiCardDone', f.key).then(function (r) { busy = false; remember('now', r); nowCards = r.cards || []; if (r.stats) renderStats(r.stats); syncHome(); if (focDone && current === 'now') drawDone(); }).catch(function (e) { busy = false; fail(e); });
@@ -1760,6 +1768,121 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
     }, 1000);
   }
   function endBreak() { clearInterval(breakT); focBreak = null; if (current === 'now') drawPicker(); }
+
+  // ---- Things finished elsewhere (Home, wrap-up…) leave Focus at once ----
+  var DONEK = {}, wokeLocalAt = '';
+  function focGone(key) {
+    if (!key) return;
+    DONEK[key] = Date.now();
+    if (cache.now && cache.now.cards) { cache.now.cards = cache.now.cards.filter(function (c) { return c.key !== key; }); remember('now', cache.now); }
+    nowCards = nowCards.filter(function (c) { return c.key !== key; });
+    if (FOC && FOC.key === key) { FOC.doneElsewhere = true; focSave(); }
+    if (current === 'now' && !FOC && !focDone && !focBreak) drawPicker();
+  }
+  function cardGone(c) {
+    var t = DONEK[c.key], m = MARK[c.key];
+    return !!((t && Date.now() - t < 600e3) || (m && (m.done || m.hide)) || (c.type === 'reminder' && typeof remDone !== 'undefined' && remDone[c.id]));
+  }
+
+  // ---- Pull down on any tab to refresh it ----
+  (function () {
+    var ptr = document.createElement('div'); ptr.className = 'ptr'; ptr.innerHTML = '<i></i>'; document.body.appendChild(ptr);
+    var y0 = null, x0 = 0, pull = 0, mode = '', spinning = false;
+    function atTop(t) {
+      if ((window.scrollY || 0) > 0) return false;
+      for (var el = t; el && el !== document.body; el = el.parentElement) if (el.scrollTop > 0) return false;
+      return true;
+    }
+    document.addEventListener('touchstart', function (e) {
+      y0 = null; mode = '';
+      if (spinning || e.touches.length !== 1 || openId || (typeof CAL !== 'undefined' && CAL.open)) return;
+      var t = e.target; if (t.closest && t.closest('input,textarea,select,.sheet,[data-sw],.stack')) return;
+      if (!atTop(t)) return;
+      y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; pull = 0;
+    }, { passive: true });
+    document.addEventListener('touchmove', function (e) {
+      if (y0 === null) return;
+      var dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
+      if (!mode) { if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return; mode = dy > 0 && dy > Math.abs(dx) * 1.3 ? 'pull' : 'no'; }
+      if (mode !== 'pull') return;
+      pull = Math.max(0, Math.min(110, dy * 0.5));
+      ptr.style.transition = 'none'; ptr.style.transform = 'translate(-50%,' + (pull - 50) + 'px) rotate(' + pull * 4 + 'deg)';
+      ptr.style.opacity = Math.min(1, pull / 60); ptr.classList.toggle('go', pull >= 64);
+    }, { passive: true });
+    function hide() { ptr.style.transition = ''; ptr.style.transform = ''; ptr.style.opacity = ''; ptr.classList.remove('go', 'spin'); spinning = false; }
+    function end() {
+      if (y0 === null || mode !== 'pull') { y0 = null; return; }
+      y0 = null;
+      if (pull < 64) return hide();
+      spinning = true; ptr.style.transition = ''; ptr.style.transform = 'translate(-50%,16px)'; ptr.classList.add('spin');
+      if (navigator.vibrate) navigator.vibrate(8);
+      var t0 = Date.now();
+      Promise.resolve(refreshTab(current)).catch(function () {}).then(function () { setTimeout(hide, Math.max(0, 500 - (Date.now() - t0))); });
+    }
+    document.addEventListener('touchend', end, { passive: true });
+    document.addEventListener('touchcancel', function () { y0 = null; hide(); }, { passive: true });
+  })();
+  /** Fetches the tab's data fresh from the server and redraws it. */
+  function refreshTab(v) {
+    var later = function () { return new Promise(function (r) { setTimeout(r, 900); }); };
+    if (v === 'home') {
+      Object.keys(weekLoading).forEach(function (k) { delete weekLoading[k]; });
+      call('apiNow').then(function (r) { remember('now', r); }).catch(function () {});
+      return Promise.all([syncHome(), lifeLoad().catch(function () {})]);
+    }
+    if (v === 'now') { renderGoals(); return call('apiNow').then(function (r) { remember('now', r); renderNow(r); }).catch(fail); }
+    if (v === 'inbox') return Promise.all([loadInbox(false), lifeLoad().catch(function () {})]);
+    if (loaders[v]) loaders[v]();
+    return later();
+  }
+
+  // ---- Morning routine on the phone: "I'm up" shows today's steps at once ----
+  function rtCache(st) { if (st && st.presets) store('myday_rtc', JSON.stringify({ d: new Date().toDateString(), active: st.active, activeName: st.activeName, presets: st.presets })); }
+  function rtPlanLocal(wokeIso) {
+    var c; try { c = JSON.parse(store('myday_rtc') || 'null'); } catch (e) { c = null; }
+    if (!c || !c.presets) return null;
+    var now = new Date(), p;
+    if (c.d === now.toDateString()) p = c.active === 'none' ? null : c.presets.filter(function (x) { return x.id === c.active; })[0];
+    else p = c.presets.filter(function (x) { return (x.days || []).indexOf(now.getDay()) >= 0; })[0];
+    if (!p || !p.steps || !p.steps.length) return null;
+    var woke = new Date(wokeIso), byId = {}, times = {}, pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var day = woke.getFullYear() + '-' + pad(woke.getMonth() + 1) + '-' + pad(woke.getDate());
+    p.steps.forEach(function (st) { byId[st.id] = st; });
+    function startOf(st, depth) {
+      if (times[st.id]) return times[st.id];
+      var base = woke;
+      if (st.after !== 'wake' && byId[st.after] && depth < 40) { var a = startOf(byId[st.after], depth + 1); base = new Date(a.getTime() + (Number(byId[st.after].dur) || 0) * 60e3); }
+      return (times[st.id] = new Date(base.getTime() + (Number(st.gap) || 0) * 60e3));
+    }
+    return { name: p.name, steps: p.steps.map(function (st) {
+      var s = startOf(st, 0);
+      return { key: 'rt:' + day + ':' + p.id + ':' + st.id, title: st.title, start: s.toISOString(), end: new Date(s.getTime() + (Number(st.dur) || 0) * 60e3).toISOString(), dur: st.dur };
+    }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }) };
+  }
+  /** Puts the routine steps on today's Home (and in Focus) without waiting for the server. */
+  function wakeLocal(at) {
+    var plan = rtPlanLocal(at), k = dKey(new Date()), h = homeDays[k];
+    if (!plan) return false;
+    if (h && h.blocks) {
+      var bl = h.blocks.filter(function (b) { return b.type !== 'routinewait' && b.type !== 'routine'; }).concat(plan.steps.map(function (st) {
+        return { type: 'routine', key: st.key, title: st.title, start: st.start, end: st.end, dur: st.dur, done: false, routine: plan.name, past: false };
+      }));
+      bl.sort(function (a, b) {
+        var ka = a.type === 'suggestion' && !a.onDay ? 2 : (a.allDay ? 0 : 1), kb = b.type === 'suggestion' && !b.onDay ? 2 : (b.allDay ? 0 : 1);
+        return ka !== kb ? ka - kb : (a.start < b.start ? -1 : 1);
+      });
+      homeDays[k] = Object.assign({}, h, { woke: at, blocks: bl });
+      if (!homeDay || dKey(homeDay) === k) redrawHome();
+    }
+    if (cache.now && cache.now.cards) {
+      var have = {}; cache.now.cards.forEach(function (c) { have[c.key] = 1; });
+      cache.now.cards = cache.now.cards.concat(plan.steps.filter(function (st) { return !have[st.key]; }).map(function (st) {
+        return { key: st.key, type: 'routine', title: st.title, start: st.start, end: st.end, dur: st.dur, routine: plan.name, missed: false, xp: 5 };
+      }));
+      remember('now', cache.now);
+    }
+    return true;
+  }
 
   /** The card crumbles into dust that drifts away, left to right. */
   // Finished card: a quick pop and fade, then the gap closes. Cheap enough to feel instant on a phone.
@@ -2862,8 +2985,9 @@ function apiParseSpoken(text) {
   if (pushIsOn() && pushCan() && store('myday_pushd') !== new Date().toDateString()) setTimeout(function () { pushSubscribe(false).catch(function () {}); }, 4000);
   function imUp(btn) {
     if (btn) btn.disabled = true;
-    var at = new Date().toISOString(); wokeLocalT = Date.now(); showWoke(at); toast('Good morning! Planning your routine…');
-    var bl = btn && btn.closest('.blk'); if (bl) { var sm = bl.querySelector('small'); if (sm) sm.textContent = 'Planning your steps…'; }
+    var at = new Date().toISOString(); wokeLocalT = Date.now(); wokeLocalAt = at; showWoke(at);
+    if (wakeLocal(at)) { toast('Good morning! Here is your routine'); if (btn) btn.disabled = false; }
+    else { toast('Good morning! Planning your routine…'); var bl = btn && btn.closest('.blk'); if (bl) { var sm = bl.querySelector('small'); if (sm) sm.textContent = 'Planning your steps…'; } }
     return call('apiSetWake', at).then(function (r) {
       if (btn) btn.disabled = false; showWoke(r.woke); syncHome(); scheduleAlerts();
     }).catch(function (e) { if (btn) btn.disabled = false; fail(e); });
@@ -2872,6 +2996,7 @@ function apiParseSpoken(text) {
   var RT = null; // { presets, sel }
   var DAYN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], DAYORDER = [1, 2, 3, 4, 5, 6, 0];
   function rtFill(st) {
+    rtCache(st);
     $('rt-today').innerHTML = st.presets.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>'; }).join('') + '<option value="none">No routine today</option>';
     $('rt-today').value = st.active;
   }
@@ -2928,7 +3053,7 @@ function apiParseSpoken(text) {
   };
   $('rt-delpreset').onclick = function () { if (!rtCur()) return; RT.presets.splice(RT.sel, 1); RT.sel = 0; rtDraw(); };
   $('rt-edit').onclick = function () {
-    call('apiRoutines').then(function (st) { RT = { presets: JSON.parse(JSON.stringify(st.presets)), sel: 0 }; var i = st.presets.map(function (p) { return p.id; }).indexOf(st.active); if (i >= 0) RT.sel = i; rtDraw(); openSheet('s-rt'); }).catch(fail);
+    call('apiRoutines').then(function (st) { rtCache(st); RT = { presets: JSON.parse(JSON.stringify(st.presets)), sel: 0 }; var i = st.presets.map(function (p) { return p.id; }).indexOf(st.active); if (i >= 0) RT.sel = i; rtDraw(); openSheet('s-rt'); }).catch(fail);
   };
   $('rt-cancel').onclick = function () { openSheet('s-set'); loadSettings(); };
   $('rt-save').onclick = function () {
@@ -3921,6 +4046,7 @@ function apiParseSpoken(text) {
   if (cache.life) { LIFE = cache.life; lifeRender(); }
   call('apiBoot').then(function (b) {
     lifeLoad();
+    if (!/"d":"/.test(store('myday_rtc') || '') || JSON.parse(store('myday_rtc')).d !== new Date().toDateString()) setTimeout(function () { call('apiRoutines').then(rtCache).catch(function () {}); }, 2500);
     remember('home', b.home); if (b.week) keepWeek(b.week); remember('now', b.now); remember('notes', b.notes); if (b.inbox) remember('inbox', b.inbox);
     if (current === 'home' && !homeDay) showHome(b.home);
     setTimeout(function () { calPrefetch(new Date()); }, 300);
