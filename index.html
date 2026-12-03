@@ -1081,10 +1081,33 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
   function call(fn) {
-    var args = [].slice.call(arguments, 1);
-    return new Promise(function (ok, bad) {
+    var args = [].slice.call(arguments, 1), w = !(READS && READS[fn]);
+    if (w) { WSEQ++; WOPEN++; }
+    var p = new Promise(function (ok, bad) {
       var r = google.script.run.withSuccessHandler(ok).withFailureHandler(function (e) { bad(e); });
       r[fn].apply(r, args);
+    });
+    if (w) p.then(wDone, wDone);
+    return p;
+  }
+  // Saves and loads can overtake each other on the way to Google. A load that was under way while
+  // something was being saved may carry the old state (a finished reminder still open, a new one missing),
+  // so such answers are thrown away and asked for again once every save has finished.
+  var READS = {}, WSEQ = 0, WOPEN = 0, IDLE = [];
+  ('apiNow apiRoutines apiInbox apiWrapUp apiWeekReview apiStatus apiStats apiListNotes apiHomeWeek apiFocusToday apiExtCals apiEmailAlertsOn ' +
+   'apiCalendarMany apiBoot apiAlerts apiPushKey apiParseSpoken apiTestDateFinder apiLife apiListReminders').split(' ').forEach(function (f) { READS[f] = 1; });
+  function wDone() { WSEQ++; WOPEN = Math.max(0, WOPEN - 1); if (!WOPEN) { var l = IDLE; IDLE = []; l.forEach(function (f) { f(); }); } }
+  function whenIdle() { return new Promise(function (r) { if (!WOPEN) r(); else IDLE.push(r); }); }
+  /** A load whose answer is guaranteed not to be older than any save made on this phone. */
+  function fresh(fn) {
+    var args = arguments, tries = 0;
+    return new Promise(function (ok, bad) {
+      (function go() {
+        var s0 = WSEQ;
+        call.apply(null, args).then(function (r) {
+          if ((s0 === WSEQ && !WOPEN) || ++tries >= 5) ok(r); else whenIdle().then(go);
+        }, bad);
+      })();
     });
   }
   var toastT;
@@ -1219,7 +1242,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   function fetchWeek(d) {
     var k = wKey(d);
     if (weekLoading[k]) return weekLoading[k];
-    var p = weekLoading[k] = call('apiHomeWeek', new Date(d).toISOString()).then(function (list) { delete weekLoading[k]; keepWeek(list); return list; },
+    var p = weekLoading[k] = fresh('apiHomeWeek', new Date(d).toISOString()).then(function (list) { delete weekLoading[k]; keepWeek(list); return list; },
       function (e) { delete weekLoading[k]; throw e; });
     return p;
   }
@@ -1509,7 +1532,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
     if (String(id).indexOf('tmp:') !== 0) return Promise.resolve(id);
     var p = PEND.filter(function (x) { return x.b.id === id || x.tmp === id; })[0];
     if (!p || !p.p) return Promise.reject(new Error('Still saving, try again in a moment'));
-    p.tmp = id; return p.p;
+    p.tmp = id; return p.p.then(function (rid) { if (String(rid).indexOf('tmp:') === 0) throw new Error('Still saving, try again in a moment'); return rid; });
   }
   function doneReminder(id, btn, after) {
     if (remDone[id]) return; remDone[id] = 1;
@@ -1543,7 +1566,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   loaders.now = function () {
     renderGoals();
     if (cache.now) renderNow(cache.now); else if (FOC) renderNow({ cards: nowCards });
-    call('apiNow').then(function (r) { if (!busy) { remember('now', r); renderNow(r); } }).catch(fail);
+    fresh('apiNow').then(function (r) { if (!busy) { remember('now', r); renderNow(r); } }).catch(fail);
     if (!FOC) call('apiFocusToday').then(function (t) { if (t && t.todayMin >= (focToday.todayMin || 0)) { focKeepToday(t); if (!FOC && !focDone && !focBreak && current === 'now') drawPicker(); } }).catch(quiet);
   };
   function renderStats(st) {
@@ -1827,10 +1850,10 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
     var later = function () { return new Promise(function (r) { setTimeout(r, 900); }); };
     if (v === 'home') {
       Object.keys(weekLoading).forEach(function (k) { delete weekLoading[k]; });
-      call('apiNow').then(function (r) { remember('now', r); }).catch(function () {});
+      fresh('apiNow').then(function (r) { remember('now', r); }).catch(function () {});
       return Promise.all([syncHome(), lifeLoad().catch(function () {})]);
     }
-    if (v === 'now') { renderGoals(); return call('apiNow').then(function (r) { remember('now', r); renderNow(r); }).catch(fail); }
+    if (v === 'now') { renderGoals(); return fresh('apiNow').then(function (r) { remember('now', r); renderNow(r); }).catch(fail); }
     if (v === 'inbox') return Promise.all([loadInbox(false), lifeLoad().catch(function () {})]);
     if (loaders[v]) loaders[v]();
     return later();
@@ -2083,7 +2106,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   loaders.notes = function () {
     if (cache.notes) { setNotes(cache.notes); renderNotes(); }
     if (cache.now) renderPlant(cache.now.stats.plant);
-    call('apiListNotes').then(function (l) { setNotes(l); renderNotes(); }).catch(fail);
+    fresh('apiListNotes').then(function (l) { setNotes(l); renderNotes(); }).catch(fail);
     call('apiStats').then(function (st) { renderPlant(st.plant); if (cache.now) { cache.now.stats = st; remember('now', cache.now); } }).catch(fail);
   };
   function renderNotes() {
@@ -2800,7 +2823,8 @@ function apiParseSpoken(text) {
     PEND.push(pend); redrawHome();
     toast('Reminder set for ' + whenLabel(iso));
     pend.p = call('apiAddReminder', title, iso).then(function (list) {
-      var m = (list || []).filter(function (r) { return r.text === title && Math.abs(new Date(r.due) - due) < 60000; }).pop();
+      var low = title.toLowerCase(), m = (list || []).filter(function (r) { return r.text === title && Math.abs(new Date(r.due) - due) < 60000; }).pop()
+        || (list || []).filter(function (r) { return String(r.text).trim().toLowerCase() === low; }).sort(function (a, b) { return Math.abs(new Date(a.due) - due) - Math.abs(new Date(b.due) - due); })[0];
       if (m) pend.b.id = m.id;
       syncHome(); scheduleAlerts(); calRefresh(); if (current !== 'home' && loaders[current]) loaders[current]();
       return pend.b.id;
@@ -3140,7 +3164,7 @@ function apiParseSpoken(text) {
   function lifeLoad(scan) {
     if (!LIFE && cache.life) LIFE = cache.life;
     if (LIFE) lifeRender();
-    return call(scan ? 'apiLifeScan' : 'apiLife').then(function (r) {
+    return (scan ? call('apiLifeScan') : fresh('apiLife')).then(function (r) {
       // keep things done on this phone hidden until the server has them
       LIFE = r; remember('life', r); lifeRender();
       if (r.stale && !scan && !lifeScanning) { lifeScanning = true; lifeLoad(true).then(function () { lifeScanning = false; }, function () { lifeScanning = false; }); }
@@ -3426,7 +3450,7 @@ function apiParseSpoken(text) {
   function calEnsure(ks) {
     var need = ks.filter(function (k) { return !chunkLoading[k] && (!CHUNKS[k] || Date.now() - CHUNKS[k].t > 60e3); });
     if (!need.length) return Promise.all(ks.map(function (k) { return chunkLoading[k]; }));
-    var p = call('apiCalendarMany', need.map(function (k) { var r = chunkRange(k); return [r[0].toISOString(), r[1].toISOString()]; })).then(function (list) {
+    var p = fresh('apiCalendarMany', need.map(function (k) { var r = chunkRange(k); return [r[0].toISOString(), r[1].toISOString()]; })).then(function (list) {
       list.forEach(function (x, i) { CHUNKS[need[i]] = { t: Date.now(), events: x.events, reminders: x.reminders }; delete chunkLoading[need[i]]; });
       saveChunks();
     }, function (e) { need.forEach(function (k) { delete chunkLoading[k]; }); throw e; });
@@ -4044,7 +4068,7 @@ function apiParseSpoken(text) {
   homeDays = cache.days || {};
   if (cache.home) showHome(cache.home);
   if (cache.life) { LIFE = cache.life; lifeRender(); }
-  call('apiBoot').then(function (b) {
+  fresh('apiBoot').then(function (b) {
     lifeLoad();
     if (!/"d":"/.test(store('myday_rtc') || '') || JSON.parse(store('myday_rtc')).d !== new Date().toDateString()) setTimeout(function () { call('apiRoutines').then(rtCache).catch(function () {}); }, 2500);
     remember('home', b.home); if (b.week) keepWeek(b.week); remember('now', b.now); remember('notes', b.notes); if (b.inbox) remember('inbox', b.inbox);
@@ -4055,7 +4079,7 @@ function apiParseSpoken(text) {
       call('apiInbox', false).then(function (r) {
         remember('inbox', r); if (current === 'inbox') renderInbox(r);
         if (current === 'home' && !homeDay) loadHome();
-        call('apiNow').then(function (n) { remember('now', n); if (current === 'now' && !busy) renderNow(n); });
+        fresh('apiNow').then(function (n) { remember('now', n); if (current === 'now' && !busy) renderNow(n); });
       }).catch(function () {});
     }
   }).catch(fail);
