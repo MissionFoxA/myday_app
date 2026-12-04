@@ -841,6 +841,14 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
 .ptr.go i{border-color:var(--a);border-top-color:transparent}
 .ptr.spin{opacity:1}.ptr.spin i{border-color:var(--a);border-top-color:transparent;animation:ptrspin .7s linear infinite}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
+.blk.rem{cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.blk.rem.rdrag{position:relative;z-index:30;transition:none!important;box-shadow:0 16px 30px -12px #000b;outline:2px solid var(--c1)}
+html.remdrag,html.remdrag body{overscroll-behavior:none}
+.grem{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y}
+.grem.rdrag{z-index:6;box-shadow:0 10px 24px -8px #000a;outline:2px solid var(--c1)}
+.grem .gc{position:relative}.grem .gc::before{content:'';position:absolute;inset:-9px}
+.rmdel{display:block;width:100%;margin:14px 0 2px;padding:12px;border-radius:14px;background:color-mix(in srgb,#ff453a 14%,transparent);color:#ff453a;font-weight:600;font-size:15px}
+.rmdel[hidden],.rmq.rmp[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -916,7 +924,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
 <!-- new reminder: its own sheet, a plain form (Say it is the voice one) -->
 <div class="sheet" id="s-rem" role="dialog" aria-label="New reminder">
   <div class="grab"></div>
-  <div class="edhead"><button id="rm-cancel">Cancel</button><h2>New Reminder</h2><button class="go" id="rm-save">Add</button></div>
+  <div class="edhead"><button id="rm-cancel">Cancel</button><h2 id="rm-head">New Reminder</h2><button class="go" id="rm-save">Add</button></div>
   <div class="grp"><div><span class="rmico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10.3 20a1.9 1.9 0 0 0 3.4 0"/></svg></span><input type="text" id="rm-title" placeholder="Remind me to…" aria-label="What to remind you about" autocomplete="off" enterkeyhint="done"></div></div>
   <div class="rmq rmp" id="rm-place" role="group" aria-label="Or at a place">
     <button data-p="home:arrive">📍 When I get home</button><button data-p="school:arrive">📍 At school</button><button data-p="work:arrive">📍 At work</button><button data-p="home:leave">📍 Leaving home</button>
@@ -926,6 +934,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
   </div>
   <div class="grp" id="rm-when"><div class="dt"><label>When</label><input type="date" id="rm-d" aria-label="Date"><input type="time" id="rm-t" step="300" aria-label="Time"></div></div>
   <p class="rmhint" id="rm-hint" aria-live="polite"></p>
+  <button class="rmdel" id="rm-del" hidden>Delete reminder</button>
 </div>
 
 <!-- evening wrap-up -->
@@ -1307,7 +1316,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
 
   function swKind(b) {
     if (b.type === 'suggestion') return 'sug';
-    if (b.type === 'reminder' || b.type === 'gift') return 'x';
+    if (b.type === 'gift') return 'x';
     if (b.type === 'routine') return b.done ? '' : 'x';
     if (b.type === 'event') return b.done ? '' : 'x';
     return '';
@@ -1491,7 +1500,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
         inner = (b.tag ? '<span class="eico" aria-hidden="true">' + tagIcon(b.tag) + '</span>' : eIcon(b.title, 'event')) + '<div>' + esc(b.title) + (extra ? '<small>' + extra + '</small>' : '') + '</div>';
       }
       if (b.snoozed) inner = inner.replace(/<\/div>$/, '<small class="snzl">Snoozed until ' + hm(b.snoozed) + '</small></div>');
-      return (i === markerAt ? nowMarkHtml(nowD) : '') + '<span class="tm">' + esc(tm) + '</span><div class="' + cls + '"' + (b.type === 'event' ? ' data-ev="' + i + '" role="button" tabindex="0"' : '') + sw + ' style="--c:' + tint + '">' + inner + '</div>';
+      return (i === markerAt ? nowMarkHtml(nowD) : '') + '<span class="tm">' + esc(tm) + '</span><div class="' + cls + (b.type === 'reminder' ? ' rem' : '') + '"' + (b.type === 'event' ? ' data-ev="' + i + '" role="button" tabindex="0"' : '') + (b.type === 'reminder' ? ' data-rid="' + i + '" role="button" tabindex="0" aria-label="' + esc(b.title) + ', tap to edit, press and hold to move"' : '') + sw + ' style="--c:' + tint + '">' + inner + '</div>';
     }).join('') + (markerAt === h.blocks.length ? nowMarkHtml(nowD) : '') + '</div>';
     if (hdir && $('h-blocks').animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
       $('h-blocks').animate([{ transform: 'translateX(' + hdir * 60 + 'px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.2,.8,.3,1)' });
@@ -1503,7 +1512,12 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
     if ($('nb-show')) $('nb-show').onclick = function () { var a = $('h-blocks').querySelector('.ag'); if (a) a.classList.toggle('peek'); };
     homeLive = h.isToday ? h : null;
     if (h.isToday && !localStorage.getItem('myday_swtip') && $('h-blocks').querySelector('[data-sw]')) { try { localStorage.setItem('myday_swtip', '1'); } catch (e) {} setTimeout(function () { toast('Tip: swipe a card right to finish it, left to snooze 15 min', { ms: 5000 }); }, 1500); }
-    [].forEach.call($('h-blocks').querySelectorAll('[data-rem]'), function (x) { x.onclick = function () { doneReminder(x.dataset.rem, x); }; });
+    [].forEach.call($('h-blocks').querySelectorAll('[data-rem]'), function (x) { x.onclick = function (e) { e.stopPropagation(); doneReminder(x.dataset.rem, x); }; });
+    [].forEach.call($('h-blocks').querySelectorAll('[data-rid]'), function (x) {
+      var b = h.blocks[+x.dataset.rid], get = function () { return { id: b.id, title: b.title, due: b.start }; };
+      remHold(x, { get: get, onTap: function () { openReminderEdit(get()); } });
+      x.onkeydown = function (k) { if (k.key === 'Enter' && k.target === x) openReminderEdit(get()); };
+    });
     [].forEach.call($('h-blocks').querySelectorAll('[data-rt]'), function (x) { x.onclick = function () {
       x.disabled = true; var bl = x.closest('.blk'); if (bl) bl.classList.add('done');
       var k = x.dataset.rt; markHome(k, { done: 1 }); xpFly(5);
@@ -1819,7 +1833,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
     document.addEventListener('touchstart', function (e) {
       y0 = null; mode = '';
       if (spinning || e.touches.length !== 1 || openId || (typeof CAL !== 'undefined' && CAL.open)) return;
-      var t = e.target; if (t.closest && t.closest('input,textarea,select,.sheet,[data-sw],.stack')) return;
+      var t = e.target; if (t.closest && t.closest('input,textarea,select,.sheet,[data-sw],[data-rid],.stack')) return;
       if (!atTop(t)) return;
       y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; pull = 0;
     }, { passive: true });
@@ -1828,6 +1842,7 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
       var dy = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
       if (!mode) { if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return; mode = dy > 0 && dy > Math.abs(dx) * 1.3 ? 'pull' : 'no'; }
       if (mode !== 'pull') return;
+      if (REMDRAG) { y0 = null; hide(); return; }
       pull = Math.max(0, Math.min(110, dy * 0.5));
       ptr.style.transition = 'none'; ptr.style.transform = 'translate(-50%,' + (pull - 50) + 'px) rotate(' + pull * 4 + 'deg)';
       ptr.style.opacity = Math.min(1, pull / 60); ptr.classList.toggle('go', pull >= 64);
@@ -1905,6 +1920,135 @@ button,.btn,.ib,.blk,.em,.nt,.lane h3,.wk button,.lev,.gev{transition:transform 
       remember('now', cache.now);
     }
     return true;
+  }
+
+  // ================= REMINDERS: tap to edit, press and hold to drag to a new time =================
+  function blkSort(bl) {
+    bl.sort(function (a, b) {
+      var ka = a.type === 'suggestion' && !a.onDay ? 2 : (a.allDay ? 0 : 1), kb = b.type === 'suggestion' && !b.onDay ? 2 : (b.allDay ? 0 : 1);
+      return ka !== kb ? ka - kb : (a.start < b.start ? -1 : 1);
+    });
+    return bl;
+  }
+  /** Shows a changed reminder everywhere at once (Home, calendar, Focus); the server catches up behind. */
+  function patchReminder(id, title, iso) {
+    var now = new Date(), due = new Date(iso), nb = null;
+    PEND.forEach(function (p) { if (p.b.type === 'reminder' && (p.b.id === id || p.tmp === id)) { p.b.title = title; p.b.start = iso; p.b.missed = due < now; } });
+    Object.keys(homeDays).forEach(function (k) {
+      var h = homeDays[k]; if (!h || !h.blocks) return;
+      var f = h.blocks.filter(function (b) { return b.type === 'reminder' && b.id === id; })[0];
+      if (f) { nb = nb || Object.assign({}, f); homeDays[k] = Object.assign({}, h, { blocks: h.blocks.filter(function (b) { return b !== f; }) }); }
+    });
+    if (nb) {
+      nb.title = title; nb.start = iso; nb.missed = due < now; delete nb.snoozed; delete nb.now;
+      var k = dKey(due < d0(now) ? now : due), h = homeDays[k]; // overdue reminders show on today
+      if (h && h.blocks) homeDays[k] = Object.assign({}, h, { blocks: blkSort(h.blocks.concat([nb])) });
+    }
+    remember('days', homeDays);
+    Object.keys(CHUNKS).forEach(function (k) { (CHUNKS[k].reminders || []).forEach(function (r) { if (r.id === id) { r.text = title; r.due = iso; } }); });
+    if (cache.now && cache.now.cards) cache.now.cards.forEach(function (c) { if (c.type === 'reminder' && c.id === id) { c.title = title; c.start = iso; c.missed = due < now; } });
+    homeShown = ''; redrawHome(); if (CAL.open) calRender();
+  }
+  function editReminderNow(id, title, due) {
+    var iso = due.toISOString();
+    patchReminder(id, title, iso);
+    return realRemId(id).then(function (rid) {
+      return call('apiUpdateReminder', rid, title, iso).catch(function (e) {
+        if (!/Unknown action|apiUpdateReminder|not a function|reading 'apply'/.test(e && e.message || '')) throw e;
+        // the Google side is older and can't edit yet: save it as a new reminder and drop the old one
+        return call('apiAddReminder', title, iso).then(function () { return call('apiReminderDrop', rid); });
+      });
+    }).then(function () { syncHome(); calRefresh(); scheduleAlerts(); })
+      .catch(function (e) { fail(e); syncHome(); calRefresh(); });
+  }
+  function dropReminderNow(id) {
+    remDone[id] = 1; markHome('rem:' + id, { hide: 1 });
+    Object.keys(CHUNKS).forEach(function (k) { if (CHUNKS[k].reminders) CHUNKS[k].reminders = CHUNKS[k].reminders.filter(function (r) { return r.id !== id; }); });
+    redrawHome(); if (CAL.open) calRender();
+    toast('Reminder deleted');
+    realRemId(id).then(function (rid) { remDone[rid] = 1; return call('apiReminderDrop', rid); })
+      .then(function () { syncHome(); calRefresh(); scheduleAlerts(); })
+      .catch(function (e) { delete remDone[id]; delete MARK['rem:' + id]; fail(e); syncHome(); calRefresh(); });
+  }
+  function openReminderEdit(r) {
+    RM = { picked: true, parsed: null, place: null, edit: { id: r.id, title: r.title, due: r.due } }; rmPlace(null);
+    $('rm-title').value = r.title; $('rm-hint').textContent = '';
+    rmSet(new Date(r.due), '');
+    $('rm-head').textContent = 'Edit Reminder'; $('rm-save').textContent = 'Save';
+    $('rm-place').hidden = true; $('rm-del').hidden = false;
+    openSheet('s-rem');
+  }
+  /** "Tomorrow 14:30", "Today 9:05" */
+  function remWhen(d) {
+    var t = d0(new Date()), dd = d0(d), n = Math.round((dd - t) / 864e5);
+    return (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : d.toLocaleDateString(LOC, { weekday: 'short', day: 'numeric', month: 'short' })) + ' ' + hm(d.toISOString());
+  }
+  var REMDRAG = false;
+  /**
+   * Press and hold, then drag: up for earlier, down for later (5 minutes a step, faster further out).
+   * A quick tap opens it for editing. opts: { get(): {id,title,due}, onTap, grid (calendar day view), day }
+   */
+  function remHold(el, opts) {
+    var mode = null, x0 = 0, y0 = 0, timer = null, moved = false, t0 = 0, tip = null, pid = null, base = null, cur = null, top0 = 0;
+    var inGrid = !!opts.grid, STEP = 5 * 60e3;
+    function begin() {
+      var r = opts.get(); base = new Date(r.due); cur = base; mode = 'drag'; REMDRAG = swiping = true;
+      el.classList.add('rdrag'); document.documentElement.classList.add('remdrag');
+      try { el.setPointerCapture(pid); } catch (x) {}
+      if (navigator.vibrate) try { navigator.vibrate(12); } catch (x) {}
+      tip = document.createElement('div'); tip.className = 'dragtip'; document.body.appendChild(tip);
+      if (inGrid) top0 = parseFloat(el.style.top) || 0;
+    }
+    function steps(dy) { var a = Math.abs(dy), n = a <= 150 ? Math.round(a / 10) : 15 + Math.round((a - 150) / 4); return dy < 0 ? -n : n; }
+    el.addEventListener('pointerdown', function (e) {
+      if (e.button || (e.target.closest && e.target.closest('.chk,.gc'))) return;
+      pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; moved = false; t0 = Date.now(); mode = null;
+      clearTimeout(timer); timer = setTimeout(function () { if (!moved) begin(); }, 380);
+    });
+    el.addEventListener('pointermove', function (e) {
+      var dx = e.clientX - x0, dy = e.clientY - y0;
+      if (!mode) { if (Math.abs(dx) > 8 || Math.abs(dy) > 8) { moved = true; clearTimeout(timer); } return; }
+      var over = inGrid ? dateUnder(e.clientX, e.clientY) : null;
+      if (inGrid) markDrop(over);
+      if (over) { tip.textContent = 'Move to ' + dLabel(over.dataset.d); }
+      else if (inGrid) {
+        var HQ = HOUR / 12, nt = Math.max(-13, Math.min(24 * HOUR - 13, Math.round((top0 + dy) / HQ) * HQ));
+        el.style.top = nt + 'px';
+        var day = opts.day, mins = Math.max(0, Math.min(24 * 60 - 5, Math.round((nt + 13) / HOUR * 60 / 5) * 5));
+        cur = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 0, mins);
+        tip.textContent = hm(cur.toISOString());
+        var r = opts.grid.getBoundingClientRect();
+        if (e.clientY < r.top + 30) opts.grid.scrollTop -= 8; else if (e.clientY > r.bottom - 30) opts.grid.scrollTop += 8;
+      } else {
+        var b5 = Math.round(base.getTime() / STEP) * STEP;
+        cur = new Date(b5 + steps(dy) * STEP);
+        el.style.transform = 'translateY(' + dy + 'px) scale(1.02)';
+        tip.textContent = remWhen(cur);
+      }
+      tip.style.left = Math.min(innerWidth - 150, e.clientX + 14) + 'px'; tip.style.top = (e.clientY - 44) + 'px';
+    });
+    // while dragging, the page must not scroll under the finger
+    el.addEventListener('touchmove', function (e) { if (mode) e.preventDefault(); }, { passive: false });
+    function end(e) {
+      clearTimeout(timer);
+      if (!mode) {
+        if (e.type === 'pointerup' && !moved && Date.now() - t0 < 600 && !(e.target.closest && e.target.closest('.chk,.gc'))) opts.onTap();
+        return;
+      }
+      mode = null; setTimeout(function () { REMDRAG = swiping = false; }, 50);
+      el.classList.remove('rdrag'); document.documentElement.classList.remove('remdrag'); el.style.transform = '';
+      if (tip) { tip.remove(); tip = null; }
+      var dropOn = inGrid ? dropEl : null; if (inGrid) markDrop(null);
+      var r = opts.get();
+      if (e.type === 'pointercancel') { if (inGrid) calRender(); else redrawHome(); return; }
+      if (dropOn) { var a = dropOn.dataset.d.split('-'), od = new Date(r.due); cur = new Date(+a[0], +a[1] - 1, +a[2], od.getHours(), od.getMinutes()); }
+      if (!cur || cur.getTime() === new Date(r.due).getTime()) { if (inGrid) calRender(); else redrawHome(); return; }
+      if (inGrid) { CAL.keepScroll = opts.grid.scrollTop; if (dropOn) CAL.date = d0(cur); }
+      toast('Moved to ' + remWhen(cur));
+      editReminderNow(r.id, r.title, cur);
+    }
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+    el.addEventListener('click', function (e) { e.stopPropagation(); });
   }
 
   /** The card crumbles into dust that drifts away, left to right. */
@@ -2777,6 +2921,7 @@ function apiParseSpoken(text) {
   }
   function openReminder(text) {
     RM = { picked: false, parsed: null, place: null }; rmPlace(null);
+    $('rm-head').textContent = 'New Reminder'; $('rm-save').textContent = 'Add'; $('rm-place').hidden = false; $('rm-del').hidden = true;
     $('rm-title').value = text || ''; $('rm-hint').textContent = '';
     rmSet(rmQuick('1h'), '1h');
     openSheet('s-rem');
@@ -2800,9 +2945,17 @@ function apiParseSpoken(text) {
   [].forEach.call($('rm-quick').children, function (b) { b.onclick = function () { RM.picked = true; rmSet(rmQuick(b.dataset.q), b.dataset.q); $('rm-hint').textContent = ''; }; });
   $('rm-d').onchange = $('rm-t').onchange = function () { RM.picked = true; rmSet(fromInputs($('rm-d').value, $('rm-t').value), ''); $('rm-hint').textContent = ''; };
   $('rm-cancel').onclick = closeSheet;
+  $('rm-del').onclick = function () { var ed = RM && RM.edit; closeSheet(); if (ed) dropReminderNow(ed.id); };
   $('rm-save').onclick = function () {
     var raw = $('rm-title').value.trim();
     if (!raw) { $('rm-title').focus(); toast('Write what to remind you about', { err: true }); return; }
+    if (RM.edit) {
+      if (!$('rm-d').value) { toast('Pick a day first', { err: true }); return; }
+      var ed = RM.edit, nd = fromInputs($('rm-d').value, $('rm-t').value || '09:00');
+      closeSheet();
+      if (raw === ed.title && nd.getTime() === new Date(ed.due).getTime()) return;
+      toast('Saved · ' + remWhen(nd)); editReminderNow(ed.id, raw, nd); return;
+    }
     if (RM.place) {
       var ptxt = RM.place.auto && RM.placeText ? RM.placeText : raw, pr = { id: 'tmp' + Date.now(), text: ptxt, place: RM.place.place, when: RM.place.when };
       closeSheet(); toast('Got it: ' + placeLabel(pr).toLowerCase());
@@ -3606,7 +3759,7 @@ function apiParseSpoken(text) {
     }).join('');
     // reminders sit on the timeline at their time (tap to tick them off)
     var remHtml = rems.map(function (r) { var t = new Date(r.due), y = (t.getHours() * 60 + t.getMinutes()) / 60 * HOUR;
-      return '<button class="grem" data-rem="' + esc(r.id) + '" style="top:' + Math.max(0, y - 13) + 'px"><span class="gc"></span><span class="gt">' + hm(r.due) + '</span><span class="gx">' + esc(r.text) + '</span></button>'; }).join('');
+      return '<button class="grem" aria-label="' + esc(r.text) + ', tap to edit, press and hold to move" data-rem="' + esc(r.id) + '" style="top:' + Math.max(0, y - 13) + 'px"><span class="gc" role="button" aria-label="Mark done"></span><span class="gt">' + hm(r.due) + '</span><span class="gx">' + esc(r.text) + '</span></button>'; }).join('');
     var nowLine = sameDay(d, now) ? '<div class="nowline" style="top:' + (now.getHours() * 60 + now.getMinutes()) / 60 * HOUR + 'px"></div>' : '';
     $('cal-body').innerHTML = '<div class="dstrip">' + strip.join('') + '</div>' +
       '<p class="dtitle">' + esc(d.toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' })) + '</p>' +
@@ -3615,7 +3768,12 @@ function apiParseSpoken(text) {
     [].forEach.call($('cal-body').querySelectorAll('.dstrip button'), function (b) { b.onclick = function () { var a = b.dataset.d.split('-'); CAL.date = new Date(+a[0], +a[1] - 1, +a[2]); calRender(); }; });
     var byKey = {}; x.events.forEach(function (e) { byKey[e.key] = e; });
     [].forEach.call($('cal-body').querySelectorAll('.allday [data-key]'), function (b) { carryEvent(b, byKey[b.dataset.key]); b.onclick = function () { if (Date.now() - (b._noClick || 0) < 500) return; openEditor(byKey[b.dataset.key]); }; });
-    [].forEach.call($('cal-body').querySelectorAll('.grem[data-rem]'), function (b) { b.onclick = function (e) { e.stopPropagation(); doneReminder(b.dataset.rem, b, calRefresh); }; });
+    var remById = {}; rems.forEach(function (r) { remById[r.id] = r; });
+    [].forEach.call($('cal-body').querySelectorAll('.grem[data-rem]'), function (b) {
+      var get = function () { var r = remById[b.dataset.rem]; return { id: r.id, title: r.text, due: r.due }; };
+      b.querySelector('.gc').onclick = function (e) { e.stopPropagation(); doneReminder(b.dataset.rem, b, calRefresh); };
+      remHold(b, { get: get, onTap: function () { openReminderEdit(get()); }, grid: $('dgrid'), day: d });
+    });
     var grid = $('dgrid');
     // scroll to now (today) or to 7:00
     var focusH = sameDay(d, now) ? Math.max(0, now.getHours() - 1) : 7;
@@ -4005,7 +4163,7 @@ function apiParseSpoken(text) {
     app.addEventListener('touchstart', function (e) {
       if (e.touches.length !== 1 || mode === 'anim') { x0 = null; return; }
       var t = e.target;
-      skip = !!(openId || CAL.open || t.closest('.stack,.wk,input,textarea,select,.chips,.newnote,[data-sw],.addmenu'));
+      skip = !!(openId || CAL.open || t.closest('.stack,.wk,input,textarea,select,.chips,.newnote,[data-sw],[data-rid],.addmenu'));
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = lastT = Date.now(); lastX = x0; vx = 0; mode = '';
     }, { passive: true });
     app.addEventListener('touchmove', function (e) {
