@@ -1127,7 +1127,7 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
    'apiNoteDateNo apiPlaceAdd apiPlaceDone apiGoalToggle apiSaveGoals apiSetWake apiRoutineToday apiSaveRoutines apiEmailDone apiEmailsDone ' +
    'apiExtCalAdd apiExtCalRemove apiExtCalColor').split(' ').forEach(function (f) { WRITES[f] = 1; });
   function wDone() { WSEQ++; WOPEN = Math.max(0, WOPEN - 1); if (!WOPEN) { var l = IDLE; IDLE = []; l.forEach(function (f) { f(); }); } }
-  function whenIdle() { return new Promise(function (r) { if (!WOPEN) r(); else { IDLE.push(r); setTimeout(r, 6000); } }); }
+  function whenIdle() { return new Promise(function (r) { if (!WOPEN) r(); else { IDLE.push(r); setTimeout(r, 3000); } }); }
   /** A load whose answer is guaranteed not to be older than any save made on this phone. */
   function fresh(fn) {
     var args = arguments, tries = 0;
@@ -1884,15 +1884,28 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
     document.addEventListener('touchcancel', function () { y0 = null; hide(); }, { passive: true });
   })();
   /** Fetches the tab's data fresh from the server and redraws it. */
+  /** The spinner never stays more than a few seconds: a slow answer still lands when it comes. */
+  function capWait(p) { return Promise.race([p, new Promise(function (r) { setTimeout(r, 3500); })]); }
   function refreshTab(v) {
     var later = function () { return new Promise(function (r) { setTimeout(r, 900); }); };
     if (v === 'home') {
-      Object.keys(weekLoading).forEach(function (k) { delete weekLoading[k]; });
-      fresh('apiNow').then(function (r) { remember('now', r); }).catch(function () {});
-      return Promise.all([syncHome(), lifeLoad().catch(function () {})]);
+      // The day on screen comes first, on its own (a seventh of the work of the whole week);
+      // the rest of the week, Focus and the daily cards follow in the background.
+      var d = homeDay ? new Date(homeDay) : new Date(), k = dKey(d);
+      Object.keys(weekLoading).forEach(function (w) { delete weekLoading[w]; });
+      var day = fresh('apiHome', homeDay ? d.toISOString() : '').then(function (h) {
+        if (!h || !h.blocks) return;
+        homeDays[k] = h; remember('days', homeDays);
+        if (dKey(homeDay ? new Date(homeDay) : new Date()) === k) { homeShown = ''; showHome(h); }
+      });
+      setTimeout(function () {
+        syncHome(); lifeLoad().catch(function () {});
+        fresh('apiNow').then(function (r) { remember('now', r); }).catch(function () {});
+      }, 400);
+      return capWait(day);
     }
-    if (v === 'now') { renderGoals(); return fresh('apiNow').then(function (r) { remember('now', r); renderNow(r); }).catch(fail); }
-    if (v === 'inbox') return Promise.all([loadInbox(false), lifeLoad().catch(function () {})]);
+    if (v === 'now') { renderGoals(); return capWait(fresh('apiNow').then(function (r) { remember('now', r); renderNow(r); }).catch(fail)); }
+    if (v === 'inbox') { lifeLoad().catch(function () {}); return capWait(loadInbox(false)); }
     if (loaders[v]) loaders[v]();
     return later();
   }
