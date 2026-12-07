@@ -51,7 +51,26 @@
       catch (e) { document.getElementById('setup-msg').textContent = 'That link does not look right. Copy the whole link from the email.'; }
     };
   });
-  if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+    // A new version installs itself: look for one each time the app comes back to the screen,
+    // and switch to it at a quiet moment (never while typing or with a sheet open), staying on the same tab.
+    var hadSw = !!navigator.serviceWorker.controller, reloading = false;
+    var quiet = function () { var a = document.activeElement; return !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) && !document.querySelector('.sheet.on'); };
+    var apply = function () {
+      if (reloading) return; reloading = true;
+      try { var on = document.querySelector('.tabs button.on'); if (on) sessionStorage.setItem('myday_tab', on.dataset.v); } catch (e) {}
+      location.reload();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadSw) { hadSw = true; return; }
+      if (document.hidden || quiet()) apply();
+      else { var t = setInterval(function () { if (document.hidden || quiet()) { clearInterval(t); apply(); } }, 2000); }
+    });
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update(); }).catch(function () {});
+    });
+  }
 })();
 </script>
 
@@ -1225,6 +1244,7 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
     if (typeof setTabPill === 'function') setTabPill();
     if (sv && swiped !== 'drag' && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) { sv.classList.remove('rise'); void sv.offsetWidth; sv.classList.add('rise'); clearTimeout(sv._rise); sv._rise = setTimeout(function () { sv.classList.remove('rise'); }, 1400); }
     window.scrollTo(0, 0); var ap = document.querySelector('.app'); if (ap) ap.scrollTop = 0;
+    lastLoad = Date.now();
     if (loaders[v]) { if (swiped === 'drag') setTimeout(function () { if (current === v) loaders[v](); }, 350); else loaders[v](); }
   }
   [].forEach.call(document.querySelectorAll('.tabs button'), function (b) { b.onclick = function () { show(b.dataset.v); }; });
@@ -3539,6 +3559,9 @@ function apiParseSpoken(text) {
     else if (what === 'brief' || what === 'places') { store('myday_briefx', ''); show('home'); }
   }
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', function (e) { if (e.data && e.data.open) openFrom(e.data.open); });
+  // after the app updated itself in the background, open the tab you were on
+  (function () { var t = null; try { t = sessionStorage.getItem('myday_tab'); sessionStorage.removeItem('myday_tab'); } catch (e) {}
+    if (t && t !== 'home' && TABS.indexOf(t) > 0) setTimeout(function () { show(t); }, 0); })();
   (function () { var q = null; try { q = new URLSearchParams(location.search).get('open'); } catch (e) {}
     if (q) { setTimeout(function () { openFrom(q); }, 700); try { var u = new URL(location.href); u.searchParams.delete('open'); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch (e) {} } })();
 
@@ -4242,6 +4265,27 @@ function apiParseSpoken(text) {
     var cl = document.documentElement.classList; ['morning', 'day', 'evening', 'night'].forEach(function (x) { cl.toggle('tod-' + x, x === k); });
   }
   tod(); setInterval(tod, 10 * 60 * 1000); document.addEventListener('visibilitychange', tod);
+
+  // ---------- coming back to the app ----------
+  // A phone keeps the app open in the background for hours. Coming back, the open tab loads again by itself,
+  // and so does a tab left open for a few minutes, so nothing needs a close-and-reopen to catch up.
+  var lastLoad = Date.now(), hiddenAt = 0;
+  function quietRefresh() {
+    if (openId || REMDRAG || REMHOLD || (typeof CAL !== 'undefined' && CAL.open) || document.hidden) return;
+    var a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    lastLoad = Date.now();
+    Promise.resolve(refreshTab(current)).catch(function () {});
+    if (current !== 'home') syncHome();
+    if (current !== 'now') fresh('apiNow').then(function (r) { remember('now', r); }).catch(function () {});
+    scheduleAlerts();
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 10000) setTimeout(quietRefresh, 150);
+  });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) setTimeout(quietRefresh, 150); });
+  window.addEventListener('focus', function () { if (Date.now() - lastLoad > 60000) quietRefresh(); });
+  setInterval(function () { if (!document.hidden && Date.now() - lastLoad > 180000) quietRefresh(); }, 30000);
 
   // ---------- start ----------
   scheduleAlerts();
