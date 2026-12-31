@@ -1728,13 +1728,16 @@ function setLineKind(blocks, id, s1, e, kind) {
     return { blocks: blocks.map((x) => (x === b ? next : x)), focus: { id, at: s1 } };
   }
   const from = b.t.lastIndexOf('\n', s1 - 1) + 1, stop = b.t.indexOf('\n', e), to = stop < 0 ? b.t.length : stop, out = [];
-  if (from > 0) out.push({ ...b, t: b.t.slice(0, from - 1), b: cutBold(b.b, 0, from - 1) });
+  if (from > 0) out.push({ ...b, id: newId(), t: b.t.slice(0, from - 1), b: cutBold(b.b, 0, from - 1) });
   let at = from, focus = null;
   b.t.slice(from, to).split('\n').forEach((r) => { const x = line(kind, r, { b: cutBold(b.b, at, at + r.length) }); if (!focus || e >= at) focus = { id: x.id, at: Math.max(0, Math.min(r.length, e - at)) }; out.push(x); at += r.length + 1; });
+  const mine = out.find((x) => x.id === focus.id);
+  mine.id = id; focus.id = id;
   if (to < b.t.length) out.push(line('text', b.t.slice(to + 1), { b: cutBold(b.b, to + 1, b.t.length) }));
   return { blocks: [...blocks.slice(0, i), ...out, ...blocks.slice(i + 1)], focus };
 }
 const withEnd = (blocks) => (!blocks.length || isMedia(blocks[blocks.length - 1]) ? [...blocks, line()] : blocks);
+// The line with the cursor always keeps its id: the same field stays in use, so the keyboard never closes and opens again.
 /** Backspace at the very start of a line: a list line becomes plain text, a plain one joins the line above. */
 function joinUp(blocks, id) {
   const i = blocks.findIndex((x) => x.id === id), b = blocks[i], up = blocks[i - 1];
@@ -1742,7 +1745,7 @@ function joinUp(blocks, id) {
   if (b.k !== 'text') return { blocks: blocks.map((x) => (x === b ? { ...b, k: 'text', done: false } : x)), focus: { id, at: 0 } };
   if (!up || (isMedia(up) && (b.t || i === blocks.length - 1))) return null;
   if (isMedia(up)) return { blocks: blocks.filter((x) => x !== b) };
-  const n = up.t.length, one = { ...up, id: newId(), t: up.t + b.t, b: joinBold([...(up.b || []).map((x) => [...x]), ...(b.b || []).map(([a, z]) => [a + n, z + n])]) };
+  const n = up.t.length, one = { ...up, id: b.id, t: up.t + b.t, b: joinBold([...(up.b || []).map((x) => [...x]), ...(b.b || []).map(([a, z]) => [a + n, z + n])]) };
   return { blocks: blocks.flatMap((x) => (x === up ? [one] : x === b ? [] : [x])), focus: { id: one.id, at: n } };
 }
 /** Puts photos, recordings, drawings or lines after the line with the cursor, or at the end. */
@@ -2010,6 +2013,20 @@ function Voice({ b, onMore }) {
     </View>
   );
 }
+/** A small menu that grows out of the corner it was opened from: [icon, label, what it does, red?]. */
+function PopMenu({ items, style, from = 'top right' }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => { (still ? slideTo(v, 1) : Animated.spring(v, { toValue: 1, speed: 22, bounciness: 6, useNativeDriver: true })).start(); }, []);
+  return (
+    <Animated.View style={[s.pop, style, { transformOrigin: from, opacity: v.interpolate({ inputRange: [0, 0.6], outputRange: [0, 1], extrapolate: 'clamp' }), transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }] }]}>
+      {items.filter(Boolean).map(([icon, label, act, red], i) => (
+        <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} onPress={act} style={({ pressed }) => [s.popRow, i > 0 && { borderTopWidth: 1, borderColor: C.line }, pressed && { backgroundColor: C.on }]}>
+          <Ionicons name={icon} size={19} color={red ? C.red : C.text} /><Text style={{ color: red ? C.red : C.text, fontSize: 16, fontWeight: '600' }}>{label}</Text>
+        </Pressable>
+      ))}
+    </Animated.View>
+  );
+}
 const Dots = ({ label, onPress, float }) => <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={8} onPress={onPress} style={[s.dots3, float && { position: 'absolute', top: 8, right: 8, backgroundColor: C.sheet + 'dd' }]}><Ionicons name="ellipsis-horizontal" size={18} color={C.text} /></Pressable>;
 
 // ---------- what the panda does with a note ----------
@@ -2093,10 +2110,11 @@ function Lines({ blocks, max = 200, size = 16, soft }) {
     </View>
   ));
 }
-function PhotoView({ b, set, pal, onSet, onWords, onDelete }) {
+function PhotoView({ b, start, set, pal, onSet, onWords, onDelete }) {
   const [step, setStep] = useState('look'), [error, setError] = useState(''), stop = useRef(null), { width, height } = useWindowDimensions();
   if (!stop.current) stop.current = new AbortController();
-  useEffect(() => () => stop.current.abort(), []);
+  useEffect(() => { if (start) words(); return () => stop.current.abort(); }, []);
+  const words = () => (set.photoOk ? read() : setStep('allow'));
   async function read() {
     setStep('work'); setError('');
     try {
@@ -2116,7 +2134,7 @@ function PhotoView({ b, set, pal, onSet, onWords, onDelete }) {
         <Image accessibilityLabel="Photo" source={{ uri: fileOf(b.f) }} style={{ width: w, height: h }} resizeMode="contain" />
       </ScrollView>
       {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
-      <Btn label="Copy its words into the note" kind="blue" onPress={() => (set.photoOk ? read() : setStep('allow'))} />
+      <Btn label="Copy its words into the note" kind="blue" onPress={words} />
       <Text style={[s.hint, { marginTop: 8 }]}>For a whiteboard, a page or a screenshot. Pinch the photo to look closer.</Text>
       <Btn label="Delete photo" kind="red" onPress={onDelete} />
     </Appear>
@@ -2186,6 +2204,7 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
   // ----- the cursor -----
   const setCursor = (id, at, end = at) => { const el = boxes[id]; if (!el) return; el.focus(); if (el.setSelection) el.setSelection(at, end); else if (el.setSelectionRange) el.setSelectionRange(at, end); };
   useEffect(() => { const f = go1.current; if (!f) return; go1.current = null; sel.current = { id: f.id, s: f.at, e: f.end || f.at }; setCursor(f.id, f.at, f.end); look(); });
+  const toText = () => { const b = cur.current.blocks.find((x) => !isMedia(x)); if (b) { sel.current = { id: b.id, s: 0, e: 0 }; setCursor(b.id, 0); } };
   const inView = (id, part = 1) => {
     const p = places[id];
     if (!p || !scroll.current || !seen.h) return;
@@ -2200,14 +2219,14 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
     if (b.k !== 'text' && !b.t && t === '\n') { enter(b); return; }
     const next = { ...b, t, b: moveBold(b.b, b.t, t, want.current) };
     want.current = null;
-    if (b.k !== 'text' && t.includes('\n')) { const parts = breakLine(next), one = t.length === b.t.length + 1; put1({ blocks: blocks.flatMap((x) => (x.id === b.id ? parts : [x])), focus: { id: parts[parts.length - 1].id, at: one ? 0 : parts[parts.length - 1].t.length } }); return; }
+    if (b.k !== 'text' && t.includes('\n')) { const parts = breakLine(next), one = t.length === b.t.length + 1, last = parts[parts.length - 1]; if (one) last.id = b.id; put1({ blocks: blocks.flatMap((x) => (x.id === b.id ? parts : [x])), focus: { id: last.id, at: one ? 0 : last.t.length } }); return; }
     change({ blocks: cur.current.blocks.map((x) => (x.id === b.id ? next : x)) });
   }
   function enter(b0) {
     const b = cur.current.blocks.find((x) => x.id === b0.id), c = sel.current && sel.current.id === b.id ? sel.current : { s: b.t.length, e: b.t.length };
-    smooth();
     if (!b.t) { put1({ blocks: cur.current.blocks.map((x) => (x === b ? { ...b, k: 'text', done: false } : x)), focus: { id: b.id, at: 0 } }); return; }
     const parts = splitLine(b, c.s, c.e);
+    parts[1].id = b.id; // what is above moves to a new field, the cursor stays in this one
     put1({ blocks: cur.current.blocks.flatMap((x) => (x === b ? parts : [x])), focus: { id: parts[1].id, at: 0 } });
   }
   function key(b, e) { const c = sel.current; if (e.nativeEvent.key === 'Backspace' && c && c.id === b.id && !c.s && !c.e) { const r = joinUp(cur.current.blocks, b.id); if (r) { if (e.preventDefault) e.preventDefault(); put1(r); } } }
@@ -2228,7 +2247,7 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
 
   // ----- photos, voice, drawings -----
   const insert = (add) => { fresh.current = add[add.length - 1].id; change({ blocks: insertAt(cur.current.blocks, sel.current, add) }); sel.current = { id: add[add.length - 1].id, s: 0, e: 0 }; };
-  function undoable(text, p, more) { const was = { title: n.title, blocks: n.blocks }; change(p); setTip({ text, undo: () => { smooth(); change(was); if (more) more(); } }); }
+  function undoable(text, p, more) { const was = { title: cur.current.title, blocks: cur.current.blocks }; change(p); setTip({ text, undo: () => { smooth(); change(was); if (more) more(); } }); }
   const drop = (b) => { setPanel(''); setView(null); smooth(); undoable({ photo: 'Photo', voice: 'Voice note', draw: 'Drawing' }[b.k] + ' deleted', { blocks: withEnd(cur.current.blocks.filter((x) => x.id !== b.id)) }); };
   function move(b, by) { const l = [...cur.current.blocks], i = l.findIndex((x) => x.id === b.id), j = i + by; if (j < 0 || j >= l.length) return; buzz(); smooth(); [l[i], l[j]] = [l[j], l[i]]; change({ blocks: withEnd(l) }); }
   async function photo(camera) {
@@ -2249,8 +2268,10 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
     const has = cur.current.blocks.some((x) => x.id === b.id);
     if (has) change({ blocks: cur.current.blocks.map((x) => (x.id === b.id ? { ...x, ...p } : x)) }); else if (p.strokes.length) insert([{ ...b, ...p }]);
   }
-  function leave() {
+  function leave(keep) {
     if (view && view.b) { fresh.current = view.b.id; seen.y = 0; }
+    const now1 = view && view.kind === 'draw' && !keep && cur.current.blocks.find((x) => x.id === view.b.id), was = now1 && (view.b.strokes ? view.b : null);
+    if (now1 && now1.strokes !== (was || {}).strokes) undoable(was ? 'Drawing put back as it was' : 'Drawing not added', { blocks: withEnd(cur.current.blocks.flatMap((x) => (x !== now1 ? [x] : was ? [was] : []))) });
     if (view && view.kind === 'draw') { const b = cur.current.blocks.find((x) => x.id === view.b.id); if (b && !b.strokes.length) change({ blocks: withEnd(cur.current.blocks.filter((x) => x !== b)) }); }
     setView(null);
   }
@@ -2282,7 +2303,9 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
   const soft = softOn(n.color), sign = n.color ? C.text : C.blue;
   const checks = blocks.filter((b) => b.k === 'check' && b.t.trim()), ticked = checks.filter((b) => b.done).length, folder = db.folders.find((f) => f.id === n.folder);
   const near1 = panel !== 'event' ? [] : expand(db.items, now, addDays(now, 14)).filter((x) => x.type !== 'routine' && !x.done && (x.type !== 'event' || x.end > now)).sort((a, b) => a.at - b.at).filter((x, i, l) => l.findIndex((y) => keyOf(y) === keyOf(x)) === i).slice(0, 12);
-  const mediaB = panel.startsWith('b:') && blocks.find((b) => b.id === panel.slice(2)), empty = isEmptyNote(n.title, blocks);
+  const menuOf = (b) => { if (panel !== 'b:' + b.id) return null; const i = blocks.indexOf(b); return <PopMenu style={{ position: 'absolute', right: 8, top: b.k === 'voice' ? 54 : 52 }} items={[b.k === 'photo' && ['text-outline', 'Copy its words', () => open('', { kind: 'photo', b, words: true })], i > 0 && ['arrow-up', 'Move up', () => move(b, -1)], i < blocks.length - 1 && ['arrow-down', 'Move down', () => move(b, 1)], ['trash-outline', 'Delete', () => drop(b), true]]} />; };
+  const empty = isEmptyNote(n.title, blocks);
+  const [naming, setNaming] = [panel === 'folder+', (on) => setPanel(on ? 'folder+' : 'folder')];
   const addFolder = () => { const t = name.trim(); if (!t) return; const had = db.folders.find((f) => f.name.toLowerCase() === t.toLowerCase()), id = had ? had.id : newId(); if (!had) onFolder({ id, name: t }); change({ folder: id }, false); setName(''); setPanel(''); };
   const tidyNow = () => { save(); if (![n.title, asText(blocks)].join('').trim()) { setTip({ text: 'Write or say something first.' }); return; } open('', { kind: 'tidy' }); };
   const head = !view ? 'Note' : { draw: 'Drawing', photo: 'Photo', tidy: 'Tidy my mess' }[view.kind];
@@ -2293,11 +2316,11 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
       {tip ? <Appear key={tip.text} style={s.tip}><Text accessibilityRole="alert" style={[s.body, { flex: 1, fontSize: 15 }]}>{tip.text}</Text>{tip.undo ? <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { const u = tip.undo; setTip(null); u(); }}><Text style={[s.undo, { color: C.text }]}>Undo</Text></Pressable> : null}</Appear> : null}
       {panel === 'photo' ? <Appear style={s.acts}><Btn flex label="Take a photo" kind="blue" disabled={busy} onPress={() => photo(true)} /><Btn flex label="Choose" disabled={busy} onPress={() => photo(false)} /></Appear> : null}
       {panel === 'voice' ? <Recorder stopper={stopper} onClose={() => setPanel('')} onDone={(b) => { setPanel(''); insert([b]); save(); }} /> : null}
-      {mediaB ? <Appear style={s.wrap}><Chip label="Move up" onPress={() => move(mediaB, -1)} /><Chip label="Move down" onPress={() => move(mediaB, 1)} /><Chip label="Delete" color={C.red} on onPress={() => drop(mediaB)} /></Appear> : null}
       {panel === 'color' ? <Appear style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>{['', ...Object.keys(TINTS)].map((k) => <Pressable key={k} accessibilityRole="button" accessibilityLabel={k ? TINTS[k][0] : 'No colour'} accessibilityState={{ selected: n.color === k }} hitSlop={4} onPress={() => { buzz(); change({ color: k }, false); }} style={[s.ink, { width: 42, height: 42, borderColor: n.color === k ? C.blue : 'transparent' }]}><View style={{ flex: 1, borderRadius: 20, borderWidth: 1, borderColor: C.dim, backgroundColor: k ? tintOf(k) : C.sheet, alignItems: 'center', justifyContent: 'center' }}>{k ? null : <Ionicons name="close" size={16} color={C.dim} />}</View></Pressable>)}</Appear> : null}
-      {panel === 'folder' ? <Appear>
-        <View style={[s.wrap, { marginBottom: 10 }]}>{[{ id: '', name: 'No folder' }, ...db.folders].map((f) => <Chip key={f.id} label={f.name} on={n.folder === f.id} onPress={() => { change({ folder: f.id }, false); setPanel(''); }} />)}</View>
-        <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}><TextInput accessibilityLabel="New folder" style={[s.input, { flex: 1, minWidth: 0, fontSize: 16, marginBottom: 0 }]} value={name} onChangeText={setName} placeholder="New folder" placeholderTextColor={C.dim} maxLength={24} returnKeyType="done" onSubmitEditing={addFolder} keyboardAppearance={C.dark ? 'dark' : 'light'} /><Btn label="Add" kind="blue" disabled={!name.trim()} onPress={addFolder} /></View>
+      {panel === 'folder' || naming ? <Appear>
+        <View style={[s.wrap, { marginBottom: 10 }]}>{[{ id: '', name: 'None' }, ...db.folders].map((f) => <Chip key={f.id} label={f.name} on={n.folder === f.id} onPress={() => { change({ folder: f.id }, false); setPanel(''); }} />)}
+          {naming ? null : <Press accessibilityLabel="New folder" onPress={() => { buzz(); setNaming(true); }} style={[s.chip, { width: 36, paddingHorizontal: 0, alignItems: 'center' }]}><Ionicons name="add" size={22} color={C.blue} /></Press>}</View>
+        {naming ? <Appear style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}><TextInput accessibilityLabel="Folder name" autoFocus style={[s.input, { flex: 1, minWidth: 0, fontSize: 16, marginBottom: 0 }]} value={name} onChangeText={setName} placeholder="Name of the folder" placeholderTextColor={C.dim} maxLength={24} returnKeyType="done" onSubmitEditing={addFolder} keyboardAppearance={C.dark ? 'dark' : 'light'} /><Btn label="Add" kind="blue" disabled={!name.trim()} onPress={addFolder} /></Appear> : null}
       </Appear> : null}
       {panel === 'event' ? <Appear><Text style={s.hint}>The note shows up with it on Home. For the next two weeks:</Text><ScrollView style={{ maxHeight: 210, marginBottom: 10 }} keyboardShouldPersistTaps="handled">
         {n.on ? <Pressable accessibilityRole="button" onPress={() => { buzz(); change({ on: null }, false); setPanel(''); }} style={s.pickRow}><Ionicons name="close-circle-outline" size={18} color={C.red} /><Text style={[s.body, { flex: 1 }]}>Not for anything</Text></Pressable> : null}
@@ -2316,27 +2339,28 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
     </View>
   );
   return (
-    <Sheet tall tint={view ? undefined : tintOf(n.color)} title={head} left={view ? 'Back' : 'Done'} onLeft={view ? leave : null} onOut={() => { if (stopper.current) stopper.current(); }} onClose={closed} footer={footer} fixed={!!view && view.kind === 'draw'} scroller={scroll} onSee={(p) => { Object.assign(seen, p); if (p.h !== undefined && sel.current) inView(sel.current.id, sel.current.s / Math.max(1, ((block() || {}).t || '').length)); }} onGrow={() => { const b = block(); if (b && !isMedia(b) && sel.current.s >= b.t.length) inView(b.id); }}
-      corner={view ? null : <View style={{ flexDirection: 'row', gap: 16 }}><Pressable accessibilityRole="button" accessibilityLabel={n.pin ? 'Unpin note' : 'Pin note'} hitSlop={8} onPress={() => { buzz(); change({ pin: !n.pin }, false); }}><Ionicons name={n.pin ? 'pin' : 'pin-outline'} size={22} color={sign} /></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Note options" hitSlop={8} onPress={() => open('more')}><Ionicons name="ellipsis-horizontal-circle-outline" size={23} color={sign} /></Pressable></View>}>{(out) => {
+    <Sheet tall tint={view ? undefined : tintOf(n.color)} title={head} left={!view ? 'Done' : view.kind === 'draw' ? 'Cancel' : 'Back'} onLeft={view ? () => leave() : null} onOut={() => { if (stopper.current) stopper.current(); }} onClose={closed} footer={footer} fixed={!!view && view.kind === 'draw'} scroller={scroll} onSee={(p) => { Object.assign(seen, p); if (p.h !== undefined && sel.current) inView(sel.current.id, sel.current.s / Math.max(1, ((block() || {}).t || '').length)); }} onGrow={() => { const b = block(); if (b && !isMedia(b) && sel.current.s >= b.t.length) inView(b.id); }}
+      corner={view && view.kind === 'draw' ? <Press accessibilityLabel="Drawing done" hitSlop={10} onPress={() => { cheer(); leave(true); }} style={s.okB}><Ionicons name="checkmark" size={24} color={C.onBlue} /></Press> : view ? null : <View style={{ flexDirection: 'row', gap: 16 }}><Pressable accessibilityRole="button" accessibilityLabel={n.pin ? 'Unpin note' : 'Pin note'} hitSlop={8} onPress={() => { buzz(); change({ pin: !n.pin }, false); }}><Ionicons name={n.pin ? 'pin' : 'pin-outline'} size={22} color={sign} /></Pressable><Pressable accessibilityRole="button" accessibilityLabel="Note options" hitSlop={8} onPress={() => open('more')}><Ionicons name="ellipsis-horizontal-circle-outline" size={23} color={sign} /></Pressable></View>}>{(out) => {
       go2.current = out;
       if (view && view.kind === 'draw') return <DrawView block={view.b.strokes ? view.b : null} onChange={(p) => sketch(view.b, p)} />;
-      if (view && view.kind === 'photo') return <PhotoView b={view.b} set={db.set} pal={pal} onSet={onSet} onWords={(l) => words(view.b, l)} onDelete={() => drop(view.b)} />;
+      if (view && view.kind === 'photo') return <PhotoView b={view.b} start={view.words} set={db.set} pal={pal} onSet={onSet} onWords={(l) => words(view.b, l)} onDelete={() => drop(view.b)} />;
       if (view) return <TidyView text={[n.title, asText(blocks)].filter(Boolean).join('\n')} set={db.set} items={db.items} pal={pal} onSet={onSet} onBack={() => setView(null)} onUse={tidied} />;
       return (
         <>
-          <TextInput accessibilityLabel="Title" autoFocus={!begun.current && !note.id && !note.mess && !note.on} style={s.noteTitle} value={n.title} onChangeText={(title) => change({ title })} placeholder={note.mess ? 'Tidy my mess' : 'Title'} placeholderTextColor={soft} maxLength={80} returnKeyType="next" submitBehavior="submit" onFocus={() => { sel.current = null; shut(); }}
-            onSubmitEditing={() => { const b = cur.current.blocks.find((x) => !isMedia(x)); if (b) { go1.current = { id: b.id, at: 0 }; again((x) => x + 1); } }} keyboardAppearance={C.dark ? 'dark' : 'light'} />
+          <TextInput accessibilityLabel="Title" autoFocus={!begun.current && !note.id && !note.mess && !note.on} style={s.noteTitle} value={n.title} multiline {...(NATIVE ? {} : { rows: 1 })} scrollEnabled={false} onChangeText={(t) => { if (/^[^\n]*\n$/.test(t)) toText(); else change({ title: t.replace(/\s*\n\s*/g, ' ') }); }} placeholder={note.mess ? 'Tidy my mess' : 'Title'} placeholderTextColor={soft} maxLength={80} submitBehavior="submit" onFocus={() => { sel.current = null; shut(); }}
+            onSubmitEditing={toText} keyboardAppearance={C.dark ? 'dark' : 'light'} />
           <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
-            <MetaChip icon="folder-outline" label="Folder" text={folder ? folder.name : 'Folder'} on={panel === 'folder'} onPress={() => open('folder')} />
+            <MetaChip icon="folder-outline" label="Folder" text={folder ? folder.name : 'Folder'} on={panel === 'folder' || naming} onPress={() => open('folder')} />
             <MetaChip icon="calendar-outline" label="For an event" text={n.on ? n.on.title : 'For an event'} on={panel === 'event'} onPress={() => open('event')} />
             <MetaChip dot={n.color ? tintOf(n.color) : C.raise} label="Colour" text="Colour" on={panel === 'color'} onPress={() => open('color')} />
           </View>
           {checks.length > 1 ? <View accessibilityLabel={ticked + ' of ' + checks.length + ' ticked'} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}><View style={{ flex: 1, height: 6 }}><Bar part={ticked / checks.length} /></View><Text style={[s.dim, { color: soft }]}>{ticked}/{checks.length}</Text></View> : null}
+          {panel.startsWith('b:') ? <Pressable accessibilityRole="button" accessibilityLabel="Close options" onPress={() => setPanel('')} style={[StyleSheet.absoluteFill, { zIndex: 9 }]} /> : null}
           {blocks.map((b, i) => (b.k === 'photo' ? (
-            <View key={b.id} onLayout={(e) => placed(b, e)} style={s.media}><Pressable accessibilityRole="imagebutton" accessibilityLabel="Open photo" onPress={() => open('', { kind: 'photo', b })}><Image source={{ uri: fileOf(b.f) }} style={{ width: '100%', aspectRatio: Math.max(0.75, b.w / b.h), backgroundColor: C.on }} resizeMode="cover" /></Pressable><Dots float label="Photo options" onPress={() => open('b:' + b.id)} /></View>
+            <View key={b.id} onLayout={(e) => placed(b, e)} style={panel === 'b:' + b.id && { zIndex: 10 }}><View style={s.media}><Pressable accessibilityRole="imagebutton" accessibilityLabel="Open photo" onPress={() => open('', { kind: 'photo', b })}><Image source={{ uri: fileOf(b.f) }} style={{ width: '100%', aspectRatio: Math.max(0.75, b.w / b.h), backgroundColor: C.on }} resizeMode="cover" /></Pressable><Dots float label="Photo options" onPress={() => open('b:' + b.id)} /></View>{menuOf(b)}</View>
           ) : b.k === 'draw' ? (
-            <View key={b.id} onLayout={(e) => placed(b, e)} style={[s.media, { borderWidth: 1, borderColor: C.line }]}><Pressable accessibilityRole="imagebutton" accessibilityLabel="Open drawing" onPress={() => open('', { kind: 'draw', b })}>{b.strokes.length ? <Sketch b={b} /> : <View style={{ height: 80 }} />}</Pressable><Dots float label="Drawing options" onPress={() => open('b:' + b.id)} /></View>
-          ) : b.k === 'voice' ? <View key={b.id} onLayout={(e) => placed(b, e)}><Voice b={b} onMore={() => open('b:' + b.id)} /></View> : (
+            <View key={b.id} onLayout={(e) => placed(b, e)} style={panel === 'b:' + b.id && { zIndex: 10 }}><View style={[s.media, { borderWidth: 1, borderColor: C.line }]}><Pressable accessibilityRole="imagebutton" accessibilityLabel="Open drawing" onPress={() => open('', { kind: 'draw', b })}>{b.strokes.length ? <Sketch b={b} /> : <View style={{ height: 80 }} />}</Pressable><Dots float label="Drawing options" onPress={() => open('b:' + b.id)} /></View>{menuOf(b)}</View>
+          ) : b.k === 'voice' ? <View key={b.id} onLayout={(e) => placed(b, e)} style={panel === 'b:' + b.id && { zIndex: 10 }}><Voice b={b} onMore={() => open('b:' + b.id)} />{menuOf(b)}</View> : (
             <View key={b.id} onLayout={(e) => placed(b, e)}>
               <WriteLine b={b} soft={soft} first={!begun.current && i === 0 && !note.id && !!(note.mess || note.on)} box={(el) => { if (el) boxes[b.id] = el; else delete boxes[b.id]; }} hint={empty && i === 0 ? (note.mess ? 'Write or say everything in your head, in any order. Then tap “Tidy it up”.' : 'Write anything') : b.k === 'h' ? 'Heading' : undefined}
                 onType={(t) => typed(b, t)} onEnter={() => enter(b)} onKey={(e) => key(b, e)}
@@ -2353,10 +2377,10 @@ function NoteSheet({ note, db, now, pal, onKeep, onClose, onDelete, onPlan, onUn
 }
 
 // ---------- notes: the list ----------
-function NoteCard({ n, folder, onOpen, onPin }) {
+function NoteCard({ n, folder, onOpen, onHold }) {
   const media = blocksOf(n), pic = media.find((b) => b.k === 'photo'), art = !pic && media.find((b) => b.k === 'draw' && b.strokes.length), voice = media.find((b) => b.k === 'voice'), checks = media.filter((b) => b.k === 'check' && b.t.trim()), soft = softOn(n.color);
   return (
-    <Press accessibilityLabel={noteName(n)} accessibilityHint="Hold to pin" onPress={() => onOpen(n)} onLongPress={() => onPin(n)} style={[s.card, { overflow: 'hidden', marginBottom: 10 }, n.color && { backgroundColor: tintOf(n.color) }]}>
+    <Press accessibilityLabel={noteName(n)} accessibilityHint="Hold to pin or delete" onPress={() => onOpen(n)} onLongPress={(e) => onHold(n, e.nativeEvent)} style={[s.card, { overflow: 'hidden', marginBottom: 10 }, n.color && { backgroundColor: tintOf(n.color) }]}>
       {pic ? <Image source={{ uri: fileOf(pic.f) }} style={{ width: '100%', height: 104, backgroundColor: C.on }} resizeMode="cover" /> : null}
       {art ? <Sketch b={art} style={{ maxHeight: 130 }} /> : null}
       <View style={{ padding: 13, gap: 3 }}>
@@ -2376,9 +2400,9 @@ function Cards({ list, cols, folders, ...rest }) {
   list.forEach((n) => { const c = rows.reduce((a, b) => (b.h < a.h ? b : a)); c.l.push(n); c.h += cardSize(n); });
   return <View style={{ flexDirection: 'row', gap: 10 }}>{rows.map((c, i) => <View key={i} style={{ flex: 1, minWidth: 0 }}>{c.l.map((n, j) => <Appear key={n.id} i={i + j}><NoteCard n={n} folder={folders.find((f) => f.id === n.folder)} {...rest} /></Appear>)}</View>)}</View>;
 }
-function Notes({ db, folder, setFolder, open, onPin, onMess, onFolders }) {
+function Notes({ db, folder, setFolder, open, onHold, onMess, onFolders }) {
   const [q, setQ] = useState(''), { width } = useWindowDimensions(), cols = width >= 700 ? 3 : 2, want = q.trim().toLowerCase();
-  const list = db.notes.filter((n) => (!folder || n.folder === folder) && (n.text || '').toLowerCase().includes(want)).sort((a, b) => b.at - a.at), pins = list.filter((n) => n.pin), others = list.filter((n) => !n.pin), card = { cols, folders: folder ? [] : db.folders, onOpen: open, onPin };
+  const list = db.notes.filter((n) => (!folder || n.folder === folder) && (n.text || '').toLowerCase().includes(want)).sort((a, b) => b.at - a.at), pins = list.filter((n) => n.pin), others = list.filter((n) => !n.pin), card = { cols, folders: folder ? [] : db.folders, onOpen: open, onHold };
   return (
     <>
       <Head title="Notes"><Press accessibilityLabel="Tidy my mess" onPress={onMess} style={s.pillBtn}><Ionicons name="sparkles" size={16} color={C.blue} /><Text style={s.pillBtnT}>Tidy my mess</Text></Press></Head>
@@ -2387,7 +2411,7 @@ function Notes({ db, folder, setFolder, open, onPin, onMess, onFolders }) {
         <Press accessibilityLabel="Edit folders" onPress={onFolders} style={[s.chip, s.air]}><Ionicons name="create-outline" size={18} color={C.blue} /></Press></View>
       {pins.length ? <><Text style={s.h2}>Pinned</Text><Cards list={pins} {...card} />{others.length ? <Text style={[s.h2, { marginTop: 8 }]}>Others</Text> : null}</> : null}
       <Cards list={others} {...card} />
-      {!list.length ? <Text style={s.empty}>{q ? 'No notes match that.' : folder ? 'Nothing in this folder yet. Tap + to write a note here.' : 'No notes yet. Tap + to write one.'}</Text> : null}
+      {!list.length ? <Text style={s.empty}>{q ? 'No notes match that.' : folder ? 'Nothing in this folder yet. Tap + or double-tap here to write one.' : 'No notes yet. Tap + or double-tap here to write one.'}</Text> : null}
     </>
   );
 }
@@ -2545,7 +2569,7 @@ function fixes(x, now) {
 }
 function DayList({ db, day, now, ...rest }) {
   const list = onDate(db.items, day).sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.at - b.at);
-  if (!list.length) return <Appear key={'empty' + day}><Text style={s.empty}>Nothing planned. Tap + to add something.</Text></Appear>;
+  if (!list.length) return <Appear key={'empty' + day}><Text style={s.empty}>Nothing planned. Tap + or double-tap here to add something.</Text></Appear>;
   const line = sameDay(day, now) ? list.findIndex((x) => !x.allDay && x.at > now) : -1;
   return list.map((x, i) => (
     <Appear key={x.id + dayStart(day).getTime()} i={i}>
@@ -2748,12 +2772,13 @@ function Main() {
   const [act, setAct] = useState(null);
   const [folder, setFolder] = useState('');
   const seen = useRef(null);
-  const saving = useRef(Promise.resolve());
+  const saving = useRef(Promise.resolve()), lastTap = useRef({ t: 0 });
+  const [held, setHeld] = useState(null); // the note being held, and where
   const [phoneCal, setPhoneCal] = useState({ events: [], calendars: [], problem: '', denied: false });
   const [calLook, setCalLook] = useState(0); // counts up when the calendar should be read again
   const reading = useRef(0);
   const focusOn = !!(db && db.focus);
-  const { width } = useWindowDimensions(), phone = useColorScheme();
+  const { width, height } = useWindowDimensions(), phone = useColorScheme();
   const pager = useRef(null), x = useRef(new Animated.Value(0)).current, target = useRef(null), turn = useRef(new Animated.Value(0)).current;
   const look = db ? db.set.theme : 'panda';
   const night = phone !== 'light', theme = look === 'panda' ? (night ? 'night' : 'morning') : look;
@@ -2910,6 +2935,15 @@ function Main() {
     const other = !sameDay(day, Date.now()) && day > Date.now() && tab !== 'focus';
     return setSheet({ item: { type, at: other ? new Date(day).setHours(h.getHours(), h.getMinutes()) : hour } });
   }
+  /** Two quick taps on an empty place add what belongs to that page. */
+  function emptyTap(k, e) {
+    const { pageX: px, pageY: py, target } = e.nativeEvent, t = Date.now(), was = lastTap.current;
+    if (!NATIVE && target && /^(INPUT|TEXTAREA)$/.test(target.tagName)) return;
+    Keyboard.dismiss();
+    const twice = was.k === k && t - was.t < 350 && Math.hypot(px - was.x, py - was.y) < 45, kind = { home: 'reminder', calendar: 'event', notes: 'note' }[k];
+    lastTap.current = twice ? { t: 0 } : { k, t, x: px, y: py };
+    if (twice && kind && k === tab && !sheet) { buzz(); add(kind); }
+  }
   async function saveItem(x, all) {
     const item = x.id ? x : { ...x, id: newId() };
     setDb((d) => ({ ...d, items: x.key ? saveRepeat(d.items, sheet.item, x, all) : put(d.items, item) }));
@@ -3035,11 +3069,13 @@ function Main() {
         {TABS.map(([k]) => (
           <View key={k} style={{ width }} accessibilityElementsHidden={tab !== k} aria-hidden={tab !== k}>
             <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets directionalLockEnabled showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+              contentContainerStyle={{ flexGrow: 1 }}>
+              <Pressable accessible={false} focusable={false} onPress={(e) => emptyTap(k, e)} style={{ flexGrow: 1, paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
               {k === 'home' ? <Home db={all} now={now} day={day} setDay={setDay} go={go} options={options} pal={{ ...pal, act: tab === 'home' ? act : null, text: tab === 'home' && act ? act.text : '', awake: tab === 'home' }} {...list} /> : null}
               {k === 'calendar' ? <Calendar db={all} now={now} day={day} setDay={setDay} {...list} /> : null}
               {k === 'focus' ? <Focus db={all} now={now} start={startFocus} change={changeFocus} end={endFocus} /> : null}
-              {k === 'notes' ? <Notes db={db} folder={folder} setFolder={setFolder} open={openNote} onPin={pinNote} onMess={() => openNote({ mess: true, folder })} onFolders={() => { buzz(); setSheet({ folders: true }); }} /> : null}
+              {k === 'notes' ? <Notes db={db} folder={folder} setFolder={setFolder} open={openNote} onHold={(n, e) => { cheer(); Keyboard.dismiss(); setHeld({ n, x: e.pageX || 0, y: e.pageY || 0 }); }} onMess={() => openNote({ mess: true, folder })} onFolders={() => { buzz(); setSheet({ folders: true }); }} /> : null}
+              </Pressable>
             </ScrollView>
           </View>
         ))}
@@ -3050,6 +3086,8 @@ function Main() {
           <Appear key={k} i={5 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
         ))}</View>
       ) : null}
+      {held ? <Pressable accessibilityRole="button" accessibilityLabel="Close options" style={[StyleSheet.absoluteFill, { backgroundColor: '#00000080' }]} onPress={() => setHeld(null)} /> : null}
+      {held ? <PopMenu from="top left" style={{ position: 'absolute', width: 190, left: Math.max(12, Math.min(width - 202, held.x - 40)), top: Math.max(inset.top + 10, Math.min(height - inset.bottom - 200, held.y + 8)) }} items={[[held.n.pin ? 'pin-outline' : 'pin', held.n.pin ? 'Unpin' : 'Pin to the top', () => { setHeld(null); pinNote(held.n); }], ['trash-outline', 'Delete', () => { setHeld(null); smooth(); buzz(); remove('notes', held.n); }, true]]} /> : null}
       {toast ? (
         <Appear key={toast.text} style={[s.toast, away ? { bottom: bar + 142, right: 18 } : { bottom: inset.bottom + 90 }]}>
           <Text style={s.toastT}>{toast.text}</Text>
@@ -3139,6 +3177,8 @@ const makeStyles = (C) => StyleSheet.create({
   ink: { width: 38, height: 38, borderRadius: 21, borderWidth: 2.5, padding: 3 }, bars: { flex: 1, height: 30, flexDirection: 'row', alignItems: 'center', gap: 2 }, playB: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center' },
   media: { borderRadius: 18, overflow: 'hidden', marginVertical: 8 }, dots3: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   offer: { borderRadius: 14, backgroundColor: C.on, paddingHorizontal: 12, paddingVertical: 9, marginTop: 4, marginBottom: 8, gap: 0 }, tip: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.raise, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 10 },
+  pop: { minWidth: 178, backgroundColor: C.raise, borderRadius: 16, borderWidth: 1, borderColor: C.line, overflow: 'hidden', zIndex: 20 }, popRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 46, paddingHorizontal: 15 },
+  okB: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
   pickRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 }, tied: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 6 },
   round: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   grab: { width: 40, height: 5, borderRadius: 3, backgroundColor: C.track, alignSelf: 'center', marginBottom: 12 },
