@@ -11,7 +11,7 @@ import {
   PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, useColorScheme, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, SvgXml } from 'react-native-svg';
+import Svg, { Circle, Path, SvgXml } from 'react-native-svg';
 
 const DARK = {
   dark: true, bg: '#05060c', glow: ['#07123d', '#05060c', '#05060c', '#1d0b33'], card: '#17181f', raise: '#2c2c31', sheet: '#1b1c22', bar: '#1a1b21f5', on: '#ffffff1a',
@@ -23,32 +23,98 @@ const LIGHT = {
 };
 // ---------- themes: only colours and the picture behind the app; shapes and fonts never change ----------
 // `blue` is the main colour, `orange` the second one, `gold` is for XP text. `art` is drawn on a 390 x 844 canvas.
-// A loose bamboo grove: far stalks are thin and pale, near ones thick and strong. Colours come as [stalk, joint] pairs, far to near.
-const leaf = (x, y, l, turn, c) => '<path transform="translate(' + x + ' ' + y + ') rotate(' + turn + ')" d="M0 0 C' + l * 0.3 + ' ' + -l * 0.17 + ' ' + l * 0.7 + ' ' + -l * 0.12 + ' ' + l + ' 0 C' + l * 0.7 + ' ' + l * 0.07 + ' ' + l * 0.3 + ' ' + l * 0.1 + ' 0 0Z" fill="' + c + '"/>';
-const spray = (x, y, c, left) => [[62, 12], [54, 38], [46, 68], [40, -14]].map(([l, t]) => leaf(x, y, l, left ? 180 - t : t, c)).join('');
-function stalk(x, w, [c, joint], top, gap = 92) {
+// A loose bamboo grove: far stalks are thin and plain, near ones have light, shade, rings and twigs.
+// Colours come as [stalk, joint, light]; a layer is one stalk that sways on its own.
+const n1 = (x) => Math.round(x * 10) / 10;
+const leaf = (x, y, l, turn, c, rib) => '<g transform="translate(' + n1(x) + ' ' + n1(y) + ') rotate(' + turn + ')"><path d="M0 0 C' + n1(l * 0.22) + ' ' + n1(-l * 0.17) + ' ' + n1(l * 0.62) + ' ' + n1(-l * 0.13) + ' ' + l + ' 0 C' + n1(l * 0.66) + ' ' + n1(l * 0.09) + ' ' + n1(l * 0.26) + ' ' + n1(l * 0.12) + ' 0 0Z" fill="' + c + '"/>' +
+  (rib ? '<path d="M3 0 Q' + n1(l * 0.5) + ' ' + n1(-l * 0.035) + ' ' + n1(l * 0.86) + ' 0" fill="none" stroke="' + rib + '" stroke-width="0.9" stroke-opacity="0.7"/>' : '') + '</g>';
+/** A twig growing from a ring, with leaves hanging off it. `way` is 1 for right, -1 for left. */
+function twig(x, y, [c, joint, light], way = 1, size = 1) {
+  const at = (px, py) => [x + way * px * size, y + py * size], turn = (t) => (way > 0 ? t : 180 - t), rib = light && joint;
+  const [mx, my] = at(15, -12), [ex, ey] = at(33, -15);
+  const one = ([px, py], l, t, col) => leaf(px, py, Math.round(l * size), turn(t), col, rib);
+  return '<path d="M' + n1(x) + ' ' + n1(y) + ' Q' + n1(at(12, -13)[0]) + ' ' + n1(at(12, -13)[1]) + ' ' + n1(ex) + ' ' + n1(ey) + '" fill="none" stroke="' + joint + '" stroke-width="' + (light ? 2.2 : 1.6) + '" stroke-linecap="round"/>' +
+    one([mx, my], 40, 74, joint) + one([mx, my], 34, -38, light || c) + one([ex, ey], 46, 58, c) + one([ex, ey], 54, 24, light || c) + one([ex, ey], 40, -12, c);
+}
+function stalk(x, w, [c, joint, light], top, gap) {
   let out = '';
-  for (let y = top; y < 860; y += gap) out += '<rect x="' + x + '" y="' + (y + 2) + '" width="' + w + '" height="' + (gap - 4) + '" rx="3" fill="' + c + '"/><rect x="' + (x - 1.5) + '" y="' + (y - 2) + '" width="' + (w + 3) + '" height="4" rx="2" fill="' + joint + '"/>';
+  for (let y = top; y < 870; y += gap) {
+    const e = y + gap - 3, r = x + w;
+    out += '<path d="M' + (x - 1) + ' ' + (y + 3) + ' Q' + (x + 1.2) + ' ' + (y + gap / 2) + ' ' + (x - 1) + ' ' + e + ' H' + (r + 1) + ' Q' + (r - 1.2) + ' ' + (y + gap / 2) + ' ' + (r + 1) + ' ' + (y + 3) + 'Z" fill="' + c + '"/>';
+    if (light) out += '<rect x="' + n1(x + w * 0.2) + '" y="' + (y + 11) + '" width="' + n1(w * 0.16) + '" height="' + (gap - 30) + '" rx="' + n1(w * 0.08) + '" fill="' + light + '"/>' +
+      '<rect x="' + n1(x + w * 0.8) + '" y="' + (y + 6) + '" width="' + n1(w * 0.2) + '" height="' + (gap - 12) + '" rx="1.5" fill="' + joint + '" fill-opacity="0.38"/>' +
+      '<rect x="' + (x - 1) + '" y="' + (y + 4.5) + '" width="' + (w + 2) + '" height="2" rx="1" fill="' + light + '"/>';
+    out += '<rect x="' + (x - 2) + '" y="' + (y - 1.5) + '" width="' + (w + 4) + '" height="4" rx="2" fill="' + joint + '"/>';
+  }
   return out;
 }
 const lean = (turn, x, inner) => '<g transform="rotate(' + turn + ' ' + x + ' 844)">' + inner + '</g>';
-const grove = (far, mid, near) => lean(-5, 60, stalk(96, 9, far, -80) + spray(105, 560, far[0])) + lean(7, 170, stalk(150, 8, far, -120) + spray(150, 130, far[0], true)) +
-  lean(4, 250, stalk(236, 13, mid, -70, 104) + spray(249, 246, mid[0]) + spray(236, 560, mid[0], true)) +
-  lean(11, 250, stalk(262, 20, near, -125, 118) + spray(262, 92, near[0], true) + spray(282, 300, near[0]) + spray(262, 655, near[0], true));
+const grove = (far, mid, near) => [
+  lean(-5, 60, stalk(96, 9, far, -80, 92) + twig(105, 564, far, 1, 1.05) + twig(96, 288, far, -1, 0.9)),
+  lean(7, 170, stalk(150, 8, far, -120, 92) + twig(150, 156, far, -1) + twig(158, 616, far, 1, 0.9)),
+  lean(4, 250, stalk(236, 13, mid, -70, 104) + twig(249, 242, mid, 1) + twig(236, 554, mid, -1, 1.05)),
+  lean(11, 250, stalk(262, 20, near, -125, 118) + twig(262, 111, near, -1, 1.15) + twig(282, 347, near, 1, 1.1) + twig(262, 701, near, -1, 1.2)),
+];
 // `moon` is the disc behind the Focus clock, `air` the buttons that sit straight on the bamboo, `fab` the big +, `rim` the pale edge of the panda's ears.
 const THEMES = {
   morning: {
     name: 'Panda morning', dark: false, green: '#5f9d5b', bg: '#e8efe2', card: '#fbfdf8', sheet: '#fbfdf8', on: '#24335f1a', line: '#24335f24', track: '#24335f2e', text: '#16203f', dim: '#4b5670', blue: '#24335f', orange: '#f0a24a', fab: '#2b5f3f', air: '#ffffff', red: '#b23a1c', violet: '#8a4a12', onBlue: '#ffffff', onOrange: '#2a1200', gold: '#8a4a12', onMoon: '#16203f', moon: '#fdf8ec', moonDim: '#ddd6c4', glow: ['#e8efe2', '#e8efe2', '#e8efe2', '#e8efe2'], bar: '#fbfdf8', raise: '#e4e8f2', ring: '#b4532a',
-    art: grove(['#d7e4d0', '#c6d7be'], ['#bdd6b0', '#a5c396'], ['#9cc486', '#7fab6a']),
+    art: grove(['#d7e4d0', '#c6d7be'], ['#bdd6b0', '#a5c396', '#cfe3c4'], ['#9cc486', '#79a764', '#b7d8a4']), drift: '#8dba78',
   },
   night: {
     name: 'Panda night', dark: true, green: '#8fae7a', bg: '#1c2850', card: '#222f5a', on: '#f2dcae22', line: '#f2dcae1c', track: '#f2dcae30', text: '#fbf5e6', dim: '#bcc5e0', blue: '#f2dcae', orange: '#f0a35c', red: '#ff9f85', violet: '#a9cf9a', onBlue: '#16203f', onOrange: '#2a1200', gold: '#f2dcae', glow: ['#1c2850', '#1c2850', '#1c2850', '#1c2850'], bar: '#222f5a', sheet: '#222f5a', raise: '#35457a', moon: '#f2dcae', moonDim: '#cdb782', onMoon: '#16203f', ring: '#b4532a', rim: '#f2dcae',
-    art: grove(['#22345f', '#1a284c'], ['#28495f', '#1e384b'], ['#315f58', '#234841']),
+    art: grove(['#22345f', '#1a284c'], ['#28495f', '#1e384b', '#31566d'], ['#315f58', '#234841', '#41776b']), drift: '#f2dcae',
   },
 };
-const Backdrop = React.memo(function Backdrop({ look }) {
+/** Goes 0 → 1 → 0 for ever, softly. Stands still with Reduce Motion or when `on` is false. */
+function useSway(time, on) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!on || still) return undefined;
+    const go = (toValue) => Animated.timing(v, { toValue, duration: time, easing: Easing.inOut(Easing.sin), useNativeDriver: true });
+    const t = Animated.loop(Animated.sequence([go(1), go(0)]));
+    t.start();
+    return () => t.stop();
+  }, [on]);
+  return v;
+}
+function Layer({ xml, i, on }) {
+  const v = useSway([7400, 6300, 8200, 9400][i], on), a = [0.5, 0.6, 0.55, 0.7][i];
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, { top: -10, bottom: -10, transformOrigin: '50% 100%', transform: [{ scale: 1.07 }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: [-a + 'deg', a + 'deg'] }) }] }]}>
+      <SvgXml width="100%" height="100%" xml={'<svg viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' + xml + '</svg>'} />
+    </Animated.View>
+  );
+}
+/** One falling leaf by day, one firefly by night. Each trip starts somewhere else. */
+function Drifter({ i, color, night }) {
+  const { width, height } = useWindowDimensions(), v = useRef(new Animated.Value(0)).current;
+  const [trip, setTrip] = useState(0);
+  const at = useMemo(() => ({ x: Math.random(), y: Math.random(), way: Math.random() < 0.5 ? -1 : 1, size: 9 + Math.random() * 6 }), [trip]);
+  useEffect(() => {
+    v.setValue(0);
+    const t = Animated.sequence([Animated.delay((trip ? 1500 : i * 3500 + 800) + Math.random() * 4000), Animated.timing(v, { toValue: 1, duration: night ? 7000 : 17000, easing: Easing.linear, useNativeDriver: true })]);
+    t.start(({ finished }) => { if (finished) setTrip(trip + 1); });
+    return () => t.stop();
+  }, [trip]);
+  const to = (...outputRange) => v.interpolate({ inputRange: outputRange.map((_, n) => n / (outputRange.length - 1)), outputRange }), w = at.way;
+  if (night) return <Animated.View style={{ position: 'absolute', left: at.x * width, top: (0.1 + at.y * 0.75) * height, width: 4, height: 4, borderRadius: 2, backgroundColor: color, opacity: to(0, 0.9, 0.2, 0.85, 0), transform: [{ translateX: to(0, 14 * w, 8 * w, 30 * w, 26 * w) }, { translateY: to(0, -16, -30, -34, -52) }] }} />;
+  return (
+    <Animated.View style={{ position: 'absolute', left: at.x * width, top: -20, opacity: to(0, 0.9, 0.9, 0.9, 0.9, 0), transform: [{ translateY: to(0, height + 40) }, { translateX: to(0, 26 * w, -6 * w, 34 * w, 4 * w, 40 * w) }, { rotate: v.interpolate({ inputRange: [0, 0.25, 0.5, 0.75, 1], outputRange: ['0deg', 70 * w + 'deg', 20 * w + 'deg', 130 * w + 'deg', 90 * w + 'deg'] }) }] }}>
+      <Svg width={at.size * 1.8} height={at.size} viewBox="0 0 18 10"><Path d="M0 5 C4 0 12 0 18 5 C12 9 4 10 0 5Z" fill={color} /></Svg>
+    </Animated.View>
+  );
+}
+/** `on` lets it move; `calm` (during focus) keeps only the slow sway, so nothing pulls the eye away. */
+const Backdrop = React.memo(function Backdrop({ look, on, calm }) {
   const t = THEMES[look];
-  return t ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><SvgXml width="100%" height="100%" xml={'<svg viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' + t.art + '</svg>'} /></View> : null;
+  if (!t) return null;
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
+      {t.art.map((xml, i) => <Layer key={look + i} xml={xml} i={i} on={on} />)}
+      {on && !calm && !still ? (t.dark ? [0, 1, 2, 3, 4, 5] : [0, 1, 2]).map((i) => <Drifter key={look + 'd' + i} i={i} color={t.drift} night={t.dark} />) : null}
+    </View>
+  );
 });
 // The look can change while the app runs: Main picks the colours before it draws anything else.
 let C = DARK, s = null;
@@ -651,17 +717,122 @@ function panda(expr) {
       '<ellipse cx="50" cy="67.6" rx="3.6" ry="2.6" fill="' + K + '"/><ellipse cx="49" cy="66.8" rx="1.2" ry=".7" fill="' + W + '" opacity=".6"/>' +
       mouth + extra + '</svg>';
   }
-function Panda({ mood, size = 56 }) {
+const K = '#2b2830';
+const HATS = {
+  phones: '<path d="M13 52 C10 4 90 4 87 52" fill="none" stroke="#e0703f" stroke-width="6" stroke-linecap="round"/><rect x="4" y="44" width="14" height="25" rx="7" fill="#e0703f"/><rect x="82" y="44" width="14" height="25" rx="7" fill="#e0703f"/><rect x="7" y="49" width="4" height="13" rx="2" fill="#f3a57f"/><rect x="85" y="49" width="4" height="13" rx="2" fill="#f3a57f"/>',
+  cap: '<path d="M22 24 C30 -8 66 -14 88 12 C92 17 93 24 91 31 C84 20 78 17 74 25 Z" fill="#6f86c9"/><path d="M20 25 Q48 8 77 24" fill="none" stroke="#f6f1e4" stroke-width="8" stroke-linecap="round"/><circle cx="91" cy="34" r="6" fill="#f6f1e4"/><circle cx="52" cy="3" r="2.6" fill="#f2dcae"/><circle cx="68" cy="9" r="2" fill="#f2dcae"/>',
+  party: '<path d="M34 20 L52 -26 L68 19 Q51 27 34 20Z" fill="#e0703f"/><path d="M40.500 4 Q50 9 60 -2 L63 7 Q50 18 37 12Z" fill="#f2dcae"/><circle cx="52" cy="-25" r="6" fill="#f4c542"/><circle cx="52" cy="-9" r="2.4" fill="#ffffff"/>',
+  santa: '<path d="M24 19 C32 -14 64 -20 86 8 C90 14 90 20 88 26 C82 16 77 13 74 20Z" fill="#cf3f36"/><path d="M22 21 Q48 5 76 20" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/><circle cx="88" cy="29" r="7" fill="#ffffff"/>',
+};
+/** What the panda has on: headphones while you focus, otherwise something for the day or the hour. */
+function wears(now, focusing) {
+  const d = new Date(now), day = (d.getMonth() + 1) * 100 + d.getDate(), h = d.getHours();
+  return focusing ? 'phones' : day === 1231 || day === 101 ? 'party' : day >= 1224 && day <= 1226 ? 'santa' : h >= 22 || h < 5 ? 'cap' : '';
+}
+const FACE = { hop: 'excited', party: 'excited', giggle: 'excited', pet: 'excited', shake: 'worried', wave: 'proud', nod: 'proud', spin: 'worried', munch: 'happy' };
+const PUFF = {
+  heart: '<path d="M10 17 C2 11 1 7 3 4.500 C5 2 8.500 3 10 6 C11.500 3 15 2 17 4.500 C19 7 18 11 10 17Z" fill="#ff7d9c"/>',
+  star: '<path d="M10 1 L12.600 7.200 L19 7.800 L14 12 L15.600 18.500 L10 15 L4.400 18.500 L6 12 L1 7.800 L7.400 7.200Z" fill="#f4b83f"/>',
+  leaf: '<path d="M2 14 C3 5 10 2 18 3 C18 11 12 17 2 14Z" fill="#7fb36c"/>',
+};
+/** Little hearts, stars or leaves that fly off the panda. */
+function Puffs({ kind, size }) {
   const v = useRef(new Animated.Value(0)).current;
+  const bits = useMemo(() => [-1, -0.5, 0, 0.55, 1].map((x) => ({ x: x * size * 0.75, y: -size * (0.55 + Math.random() * 0.45), r: Math.round(x * 50), s: 11 + Math.random() * 6 })), []);
+  useEffect(() => { const t = slideTo(v, 1, 1150); t.start(); return () => t.stop(); }, []);
+  if (still) return null;
+  return bits.map((p, i) => (
+    <Animated.View key={i} pointerEvents="none" style={{ position: 'absolute', left: size / 2 - p.s / 2, top: size * 0.25, opacity: v.interpolate({ inputRange: [0, 0.1, 0.6, 1], outputRange: [0, 1, 1, 0] }),
+      transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [0, p.x] }) }, { translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, p.y] }) }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', p.r + 'deg'] }) }] }}>
+      <SvgXml width={p.s} height={p.s} xml={'<svg viewBox="0 0 20 20" xmlns="http://www.w3.org/2000/svg">' + PUFF[kind] + '</svg>'} />
+    </Animated.View>
+  ));
+}
+const face = (mood) => panda(mood).replace(/ aria-hidden="true"/, '').replace('>', C.rim ? '><g fill="' + C.rim + '"><circle cx="22" cy="24" r="13.5"/><circle cx="78" cy="24" r="13.5"/></g>' : '>');
+const paw = (x, y) => '<circle cx="' + x + '" cy="' + y + '" r="10.500" fill="' + K + '" stroke="' + (C.rim || K) + '" stroke-width="' + (C.rim ? 2 : 0) + '"/><ellipse cx="' + x + '" cy="' + (y + 2.5) + '" rx="4" ry="3.200" fill="#ff9cb5"/><circle cx="' + (x - 4.5) + '" cy="' + (y - 3) + '" r="1.600" fill="#ff9cb5"/><circle cx="' + x + '" cy="' + (y - 5) + '" r="1.600" fill="#ff9cb5"/><circle cx="' + (x + 4.5) + '" cy="' + (y - 3) + '" r="1.600" fill="#ff9cb5"/>';
+const over = (inner) => '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">' + inner + '</svg>';
+/** The mascot. It breathes, blinks and nibbles by itself; `act` = {name, key} makes it do something once. */
+function Panda({ mood, size = 56, act, wear, awake = true, onPress, onLongPress }) {
+  const breath = useSway(1700, awake), y = useRef(new Animated.Value(0)).current, x = useRef(new Animated.Value(0)).current, turn = useRef(new Animated.Value(0)).current;
+  const fat = useRef(new Animated.Value(1)).current, shut = useRef(new Animated.Value(0)).current, hand = useRef(new Animated.Value(0)).current;
+  const [doing, setDoing] = useState(null);
+  const later = useRef([]);
+  const play = (name) => {
+    later.current.forEach(clearTimeout);
+    [y, x, turn].forEach((v) => { v.stopAnimation(); v.setValue(0); });
+    fat.stopAnimation(); fat.setValue(1); hand.stopAnimation(); hand.setValue(0);
+    setDoing({ name, key: Date.now() });
+    later.current = [setTimeout(() => setDoing(null), name === 'munch' ? 2900 : 1700)];
+    if (still) return;
+    const to = (v, toValue, duration, easing = Easing.inOut(Easing.quad)) => Animated.timing(v, { toValue, duration, easing, useNativeDriver: true });
+    const row = (v, list, t) => Animated.sequence(list.map((k) => to(v, k, t)));
+    const jump = (h) => Animated.sequence([to(fat, 0.86, 90), Animated.parallel([to(fat, 1.07, 130), to(y, -h, 210, Easing.out(Easing.quad))]), Animated.parallel([to(fat, 1, 160), to(y, 0, 190, Easing.in(Easing.quad))]), to(fat, 0.9, 70), to(fat, 1, 110)]);
+    const moves = {
+      hop: () => Animated.sequence([jump(size * 0.36), jump(size * 0.2)]),
+      party: () => Animated.parallel([Animated.sequence([jump(size * 0.5), jump(size * 0.36), jump(size * 0.2)]), Animated.sequence([Animated.delay(90), to(turn, 360, 420)])]),
+      giggle: () => row(turn, [-11, 10, -9, 8, -5, 0], 95),
+      pet: () => Animated.sequence([row(turn, [8, -8, 8, 0], 260)]),
+      shake: () => row(x, [-5, 5, -4, 4, -2, 0], 75),
+      nod: () => row(y, [5, -1, 5, 0], 130),
+      spin: () => Animated.sequence([to(turn, 720, 900), row(turn, [709, 728, 714, 720], 130)]),
+      wave: () => Animated.parallel([row(turn, [6, 6, 6, 0], 330), row(hand, [1, -1, 1, -1, 1, 0], 190)]),
+      munch: () => row(hand, [1, 0, 1, 0, 1, 0, 1, 0, 1, 0], 260),
+    };
+    (moves[name] || moves.nod)().start();
+  };
+  useEffect(() => { if (act && act.name) play(act.name); }, [act && act.key]);
+  useEffect(() => () => later.current.forEach(clearTimeout), []);
+  // left alone it blinks every few seconds and sometimes has a snack
   useEffect(() => {
-    if (still) return undefined;
-    const go = (toValue) => Animated.timing(v, { toValue, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true });
-    const t = Animated.loop(Animated.sequence([go(1), go(0)]));
-    t.start();
-    return () => t.stop();
-  }, []);
-  const move = [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }) }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-3deg'] }) }];
-  return <Pop on={mood}><Animated.View style={{ transform: move }}><SvgXml xml={panda(mood).replace(/ aria-hidden="true"/, '').replace('>', C.rim ? '><g fill="' + C.rim + '"><circle cx="22" cy="24" r="13.5"/><circle cx="78" cy="24" r="13.5"/></g>' : '>')} width={size} height={size} /></Animated.View></Pop>;
+    if (!awake || still) return undefined;
+    let t, n = 0;
+    const wink = () => {
+      const close = Animated.sequence([slideTo(shut, 1, 50), Animated.delay(80), slideTo(shut, 0, 70)]);
+      (Math.random() < 0.25 ? Animated.sequence([close, Animated.delay(90), slideTo(shut, 1, 50), Animated.delay(70), slideTo(shut, 0, 70)]) : close).start();
+      n += 1;
+      if (n % 9 === 0 && mood !== 'sleepy') play('munch');
+      t = setTimeout(wink, 2600 + Math.random() * 3800);
+    };
+    t = setTimeout(wink, 1800);
+    return () => clearTimeout(t);
+  }, [awake, mood]);
+  const name = doing && doing.name, look = FACE[name] || mood, fill = { position: 'absolute', left: 0, top: 0 };
+  const art = useMemo(() => face(look), [look, C.rim]), closed = useMemo(() => face('sleepy').replace(/<text.*?<\/text>/g, ''), [C.rim]);
+  const wide = hand.interpolate({ inputRange: [-1, 1], outputRange: ['-24deg', '18deg'] });
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel="Panda" hitSlop={6} onPress={onPress} onLongPress={onLongPress} disabled={!onPress} style={{ width: size, height: size }}>
+      <Animated.View style={{ width: size, height: size, transform: [{ translateX: x }, { translateY: y }, { translateY: breath.interpolate({ inputRange: [0, 1], outputRange: [0, -2.5] }) }, { rotate: breath.interpolate({ inputRange: [0, 1], outputRange: ['1.5deg', '-2.5deg'] }) }, { rotate: turn.interpolate({ inputRange: [-720, 720], outputRange: ['-720deg', '720deg'] }) }, { scaleY: fat }] }}>
+        <Pop on={look}>
+          <SvgXml xml={art} width={size} height={size} />
+          {look === 'excited' || look === 'sleepy' ? null : <Animated.View style={[fill, { opacity: shut }]}><SvgXml xml={closed} width={size} height={size} /></Animated.View>}
+        </Pop>
+        {wear ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: -size * 0.34 }}><SvgXml width={size} height={size * 1.34} xml={'<svg viewBox="0 -34 100 134" xmlns="http://www.w3.org/2000/svg">' + HATS[wear] + '</svg>'} /></View> : null}
+        {name === 'wave' ? <Animated.View pointerEvents="none" style={[fill, { transformOrigin: '80% 100%', transform: [{ rotate: wide }] }]}><SvgXml width={size} height={size} xml={over(paw(88, 66))} /></Animated.View> : null}
+        {name === 'munch' ? <Animated.View pointerEvents="none" style={[fill, { transform: [{ translateY: hand.interpolate({ inputRange: [0, 1], outputRange: [2, -3] }) }, { rotate: hand.interpolate({ inputRange: [0, 1], outputRange: ['-3deg', '3deg'] }) }] }]}><SvgXml width={size} height={size} xml={over('<g transform="rotate(-14 50 84)"><rect x="16" y="79" width="68" height="9" rx="4" fill="#7fb36c"/><rect x="36" y="77.500" width="3.500" height="12" rx="1.700" fill="#4f8250"/><rect x="60" y="77.500" width="3.500" height="12" rx="1.700" fill="#4f8250"/><path d="M83 82 C90 71 97 72 100 74 C97 83 90 87 83 82Z" fill="#7fb36c"/></g>' + paw(26, 88) + paw(74, 84))} /></Animated.View> : null}
+      </Animated.View>
+      {doing && PUFFS[name] ? <Puffs key={doing.key} kind={PUFFS[name]} size={size} /> : null}
+    </Pressable>
+  );
+}
+const PUFFS = { hop: 'leaf', party: 'star', giggle: 'heart', pet: 'heart' };
+/** What it answers when you tap it. */
+const CHAT = {
+  home: [['wave', 'Hi! I am on your side.'], ['munch', 'Snack break. You should drink some water too.'], ['giggle', 'Hehe, that tickles!'], ['nod', 'One small thing first. Then the next.']],
+  calendar: [['wave', 'Tap a day to look inside.'], ['nod', 'Leave some empty space too.'], ['munch', 'Planning makes me hungry.'], ['giggle', 'Hehe!']],
+  focus: [['nod', 'Just one thing. I will wait here.'], ['wave', 'You can always start again.'], ['munch', 'Nom nom. Take your time.']],
+  notes: [['nod', 'Write it down, then let it go.'], ['munch', 'Notes are snacks for later.'], ['giggle', 'I will not peek. Promise.']],
+};
+/** The panda on Calendar, Focus and Notes: it leans over the tab bar at the bottom left. */
+function Peek({ show, bottom, text, ...rest }) {
+  const v = useRef(new Animated.Value(show ? 1 : 0)).current, [here, setHere] = useState(show);
+  useEffect(() => { if (show) { setHere(true); springTo(v, 1).start(); } else slideTo(v, 0, 180).start(({ finished }) => { if (finished) setHere(false); }); }, [show]);
+  if (!here) return null;
+  return (
+    <>
+      <Animated.View style={{ position: 'absolute', left: 32, bottom, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [90, 0] }) }] }}><Panda size={62} awake={show} {...rest} /></Animated.View>
+      {show && text ? <Appear key={text} style={[s.card, s.peekSay, { bottom: bottom + 16 }]}><Text style={s.sayT}>{text}</Text></Appear> : null}
+    </>
+  );
 }
 
 // ---------- movement ----------
@@ -1031,6 +1202,7 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       <Btn label="Send a test" onPress={test} />
       {msg ? <Text style={[s.hint, { marginTop: 10, marginBottom: 0 }]}>{msg}</Text> : null}
       <Text style={s.sec}>Touch</Text>
+      <Row label="Moving background"><Switch accessibilityLabel="Moving background" value={set.alive} trackColor={{ true: C.green, false: C.track }} onValueChange={(alive) => onChange({ alive })} /></Row>
       <Row label="Vibrate on taps"><Switch accessibilityLabel="Vibrate on taps" value={set.haptics} trackColor={{ true: C.green, false: C.track }} onValueChange={(haptics) => onChange({ haptics })} /></Row>
       <Text style={s.sec}>Your data</Text>
       <Text style={s.hint}>Everything is stored only on this device.</Text>
@@ -1084,14 +1256,18 @@ function DayList({ db, day, now, ...rest }) {
 }
 
 // ---------- screens ----------
-function Home({ db, now, day, setDay, go, options, ...rest }) {
+function moodOf(db, now) {
+  const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type === 'reminder' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
+  return lateOnes(db.items, now).length ? 'worried' : done && !open ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
+}
+function Home({ db, now, day, setDay, go, options, pal, ...rest }) {
   const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
   const open = today.filter((x) => !x.done && (x.type === 'reminder' || x.end > now));
   const missed = lateOnes(db.items, now);
   const older = missed.filter((x) => !sameDay(x.at, now)).sort((a, b) => a.at - b.at);
   const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
   const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
-  const mood = missed.length ? 'worried' : done && !open.length ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
+  const mood = moodOf(db, now);
   const hello = hr < 5 ? 'Still up?' : hr < 12 ? 'Morning!' : hr < 18 ? 'Hey!' : 'Evening!';
   const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.') +
     (next ? ' Up next: ' + next.title + ' at ' + hm(next.at) + '.' : '') +
@@ -1123,7 +1299,7 @@ function Home({ db, now, day, setDay, go, options, ...rest }) {
         );
       })}</View>
       {sameDay(day, now) ? (
-        <View style={s.buddy}><Panda mood={mood} /><View style={[s.card, s.bubble]}><Text style={s.body}>{say}</Text></View></View>
+        <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || say}</Text></View></View>
       ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
       {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
       <DayList db={db} day={day} now={now} {...rest} />
@@ -1254,13 +1430,12 @@ function Focus({ db, now, start, change, end }) {
         </View>
         <TextInput style={[s.input, { fontSize: 16, marginBottom: 0 }]} value={step} onChangeText={setStep} placeholder="Add your own step" placeholderTextColor={C.dim} returnKeyType="done" onSubmitEditing={addStep} maxLength={100} />
       </View>
-      <View style={s.buddy}><Panda mood={f.pausedAt ? 'sleepy' : 'happy'} /><View style={[s.card, s.bubble]}><Text style={s.body}>{PEP[Math.floor(el / (2 * MIN)) % PEP.length]}</Text></View></View>
     </>
   );
 }
 
 // ---------- the app ----------
-const SET = { name: '', theme: 'panda', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
+const SET = { name: '', theme: 'panda', alive: true, lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
 const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -1275,6 +1450,8 @@ function Main() {
   const [toast, setToast] = useState(null);
   const [broken, setBroken] = useState(false);
   const [fly, setFly] = useState(null);
+  const [act, setAct] = useState(null);
+  const taps = useRef({ n: 0, at: 0 });
   const saving = useRef(Promise.resolve());
   const focusOn = !!(db && db.focus);
   const { width } = useWindowDimensions(), phone = useColorScheme();
@@ -1337,6 +1514,11 @@ function Main() {
     const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
   }, [toast]);
+  useEffect(() => {
+    if (!act || !act.text) return undefined;
+    const t = setTimeout(() => setAct((a) => (a ? { ...a, text: '' } : a)), 4200);
+    return () => clearTimeout(t);
+  }, [act && act.key]);
 
   if (broken) return <View style={s.center}><Text style={s.body}>Your saved data could not be opened. Nothing was changed.</Text><Btn label="Try again" kind="blue" onPress={load} /></View>;
   if (!db) return <View style={s.center}><ActivityIndicator color={C.blue} /></View>;
@@ -1353,6 +1535,16 @@ function Main() {
     if (target.current) { if (target.current === k) target.current = null; return; }
     if (k !== tab) { buzz(); Keyboard.dismiss(); setMenu(false); setNow(Date.now()); setTab(k); }
   };
+  /** Makes the panda do something, and say something if there is `text`. */
+  const react = (name, text = '') => setAct({ name, text, key: Date.now() });
+  function tapPanda() {
+    const t = Date.now(), quick = t - taps.current.at < 1500 ? (taps.current.quick || 0) + 1 : 0, lines = CHAT[tab];
+    taps.current = { n: taps.current.n + 1, at: t, quick };
+    buzz();
+    if (quick >= 4) { taps.current.quick = 0; return react('spin', 'Whoa, I am dizzy!'); }
+    if (tab === 'focus' && db.focus) return react('nod', PEP[taps.current.n % PEP.length]);
+    return react(...lines[(taps.current.n - 1) % lines.length]);
+  }
   const options = () => { buzz(); setSheet({ options: true }); };
   const setOption = (p) => setDb((d) => ({ ...d, set: { ...d.set, ...p } }));
   const put = (list, x) => (list.some((y) => y.id === x.id) ? list.map((y) => (y.id === x.id ? x : y)) : [...list, x]);
@@ -1369,6 +1561,7 @@ function Main() {
     setDb((d) => ({ ...d, items: x.key ? saveRepeat(d.items, sheet.item, x, all) : put(d.items, item) }));
     setDay(dayStart(item.at).getTime());
     if (tab !== 'calendar') go('home');
+    react('nod', 'Got it. I will remember.');
     if (item.allDay) return;
     const ok = await askToNotify().catch(() => false);
     if (ok) setDb((d) => ({ ...d }));
@@ -1385,11 +1578,14 @@ function Main() {
     if (NATIVE) Notifications.dismissNotificationAsync(x.id).catch(() => {});
     setNow(Date.now());
     setDb((d) => ({ ...d, items: how ? moveTo(d.items, x.id, at) : skipDay(d.items, x.id) }));
+    react('nod');
     setToast({ text: how ? 'Moved to ' + dayLabel(at).toLowerCase() + ' ' + hm(at) : 'Skipped today', undo });
   }
   function toggle(x) {
     const done = !x.done, pts = XP[x.type];
     if (done) { cheer(); setFly({ key: Date.now(), text: '+' + pts + ' XP' }); } else buzz();
+    const left = onDate(db.items, Date.now()).filter((y) => !y.done && y.id !== x.id).length;
+    react(!done ? 'shake' : left ? 'hop' : 'party', !done ? '' : left ? 'Yes! ' + left + ' to go.' : 'All done for today! I am so proud.');
     smooth();
     setNow(Date.now());
     finish(x.id, done, pts);
@@ -1398,6 +1594,7 @@ function Main() {
   function remove(kind, x) {
     setDb((d) => ({ ...d, [kind]: d[kind].filter((y) => y.id !== x.id) }));
     const old = db[kind].find((y) => y.id === x.id) || x;
+    react('shake');
     setToast({ text: 'Deleted', undo: () => { smooth(); setDb((d) => ({ ...d, [kind]: put(d[kind], old) })); } });
   }
   function removeItem(x, all) {
@@ -1409,6 +1606,7 @@ function Main() {
   function startFocus(f) {
     const t = Date.now();
     buzz(); smooth();
+    react('wave', 'Headphones on. Let us go!');
     setNow(t);
     setDb((d) => ({ ...d, focus: { ...f, startedAt: t, pausedAt: 0, pausedMs: 0, pick: 25, limit: 25 * MIN, steps: [] } }));
     askToNotify().then((ok) => { if (ok) setDb((d) => ({ ...d })); }).catch(() => {});
@@ -1417,6 +1615,7 @@ function Main() {
     const note = { ...n, id: n.id || newId(), at: Date.now() };
     setDb((d) => ({ ...d, notes: put(d.notes, note) }));
     go('notes');
+    react('nod', 'Noted!');
   }
   function changeFocus(p) { if (p.steps) smooth(); setNow(Date.now()); setDb((d) => (d.focus ? { ...d, focus: { ...d.focus, ...p } } : d)); }
   function endFocus(done) {
@@ -1426,6 +1625,7 @@ function Main() {
     const pts = (min >= 1 ? Math.min(20, 5 + Math.floor(min / 5)) : 0) + (item ? XP[item.type] : 0);
     const today = new Date(t).toDateString();
     if (done) { cheer(); if (pts) setFly({ key: t, text: '+' + pts + ' XP' }); } else buzz();
+    react(done ? 'party' : 'nod');
     smooth();
     setNow(t);
     setDb((d) => ({
@@ -1436,19 +1636,21 @@ function Main() {
   }
 
   const tabW = (width - 36) / TABS.length;
+  const pal = { mood: moodOf(db, now), wear: wears(now, focusOn), onPress: tapPanda, onLongPress: () => { cheer(); react('pet', 'Aww. Best human.'); } };
+  const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
   const list = { onToggle: toggle, onFix: fix, onOpen: (x) => setSheet({ item: x }) };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
       <LinearGradient colors={C.glow} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-      <Backdrop look={theme} />
+      <Backdrop look={theme} on={db.set.alive} calm={focusOn && tab === 'focus'} />
       <Animated.ScrollView ref={pager} testID="pager" horizontal pagingEnabled bounces={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} style={{ flex: 1 }}
         onScrollBeginDrag={() => { target.current = null; }} onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], { useNativeDriver: NATIVE, listener: onSlide })}>
         {TABS.map(([k]) => (
           <View key={k} style={{ width }} accessibilityElementsHidden={tab !== k} aria-hidden={tab !== k}>
             <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets directionalLockEnabled showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
-              {k === 'home' ? <Home db={db} now={now} day={day} setDay={setDay} go={go} options={options} {...list} /> : null}
+              {k === 'home' ? <Home db={db} now={now} day={day} setDay={setDay} go={go} options={options} pal={{ ...pal, act: tab === 'home' ? act : null, text: tab === 'home' && act ? act.text : '', awake: tab === 'home' }} {...list} /> : null}
               {k === 'calendar' ? <Calendar db={db} now={now} day={day} setDay={setDay} {...list} /> : null}
               {k === 'focus' ? <Focus db={db} now={now} start={startFocus} change={changeFocus} end={endFocus} /> : null}
               {k === 'notes' ? <Notes db={db} open={(n) => setSheet({ note: n })} /> : null}
@@ -1463,7 +1665,7 @@ function Main() {
         ))}</View>
       ) : null}
       {toast ? (
-        <Appear key={toast.text} style={[s.toast, { bottom: inset.bottom + 90 }]}>
+        <Appear key={toast.text} style={[s.toast, away ? { bottom: bar + 142, right: 18 } : { bottom: inset.bottom + 90 }]}>
           <Text style={s.toastT}>{toast.text}</Text>
           {toast.undo ? <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { const u = toast.undo; setToast(null); u(); }}><Text style={s.undo}>Undo</Text></Pressable> : null}
         </Appear>
@@ -1474,7 +1676,8 @@ function Main() {
         </Press>
       )}
       {fly ? <Fly key={fly.key} text={fly.text} onEnd={() => setFly(null)} /> : null}
-      <View style={[s.tabs, { bottom: Math.max(inset.bottom, 10) }]}>
+      <Peek show={away} bottom={bar + 58} {...pal} mood={tab === 'focus' && db.focus ? (db.focus.pausedAt ? 'sleepy' : 'happy') : pal.mood} act={away ? act : null} text={act && !toast ? act.text : ''} />
+      <View style={[s.tabs, { bottom: bar }]}>
         <Animated.View style={[s.tabPill, { width: tabW, transform: [{ translateX: x.interpolate({ inputRange: [0, width * 3], outputRange: [0, tabW * 3], extrapolate: 'clamp' }) }] }]} />{TABS.map(([k, l, i]) => (
         <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={s.tab}>
           <Ionicons name={i} size={23} color={tab === k ? C.blue : C.text} /><Text style={[s.tabT, tab === k && { color: C.blue }]}>{l}</Text>
@@ -1522,6 +1725,7 @@ const makeStyles = (C) => StyleSheet.create({
   dot: { width: 5, height: 5, borderRadius: 3, marginTop: 3 },
   buddy: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
   bubble: { flex: 1, paddingHorizontal: 15, paddingVertical: 12 },
+  peekSay: { position: 'absolute', left: 104, maxWidth: 200, paddingHorizontal: 13, paddingVertical: 9, borderBottomLeftRadius: 6 }, sayT: { color: C.text, fontSize: 15, lineHeight: 20 },
   line: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   time: { width: 50, color: C.dim, fontSize: 14, fontWeight: '600', paddingTop: 16 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
