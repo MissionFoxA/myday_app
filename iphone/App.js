@@ -1,13 +1,15 @@
-// My day for iPhone, first version. Everything is stored on the phone; nothing is sent anywhere.
+// My day for iPhone, first version. Everything is stored on the phone. Only a photo shown to the panda is sent, to the server/ in this repo, to be read.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Keyboard, KeyboardAvoidingView, LayoutAnimation, Linking, Modal,
+  AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Image, Keyboard, KeyboardAvoidingView, LayoutAnimation, Linking, Modal,
   PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, useColorScheme, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -1231,6 +1233,228 @@ function SaySheet({ onClose, onItem, onNote }) {
   );
 }
 
+// ---------- show the panda: plans from a photo ----------
+const SERVER = ''; // the photo reader's address, filled in once it is final
+const serverOf = (set) => set.server || SERVER;
+const TYPES = [['event', 'Event'], ['reminder', 'Reminder'], ['note', 'Note']];
+const localDay = (t) => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const PHOTO_ERRORS = {
+  'limit-phone': 'That was the last photo for today. The panda can read more tomorrow.',
+  'limit-all': 'The panda has read all the photos it can for today. Try again tomorrow.',
+  'too-big': 'That photo is too big. Try a screenshot of it.',
+  offline: 'The panda could not be reached. Check your internet and try again.',
+};
+/** What the photo reader found, turned into things My day can save. Anything filled in for the user gets a `guess` that says so. */
+function fromPhoto(found, now) {
+  return found.map((f, i) => {
+    const row = { key: i, type: f.type, title: f.title, place: f.place || '', repeat: '', allDay: false, guess: '' };
+    const today = dayStart(now), [h, m] = (f.start || '9:00').split(':').map(Number);
+    let d = null;
+    if (f.weekday !== null && f.weekday !== undefined) { row.repeat = 'weekly'; d = addDays(today, (f.weekday - today.getDay() + 7) % 7); }
+    else if (f.date) { const p = f.date.split('-').map(Number); d = new Date(p[0], p[1] - 1, p[2]); }
+    const on = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate(), h, m).getTime();
+    if (d) row.at = on(d);
+    else {
+      row.at = on(today) > now && f.start ? on(today) : on(addDays(today, 1));
+      if (f.type !== 'note') row.guess = f.start ? 'No date in the photo, so I put ' + dayLabel(row.at).toLowerCase() + '.' : 'No date or time in the photo, so I put tomorrow at 9:00.';
+    }
+    if (d && !f.start) { if (f.type === 'event') row.allDay = true; else if (f.type === 'reminder') row.guess = 'No time in the photo, so I put 9:00.'; }
+    let len = 60;
+    if (f.start && f.end) { const [eh, em] = f.end.split(':').map(Number); len = (eh * 60 + em - h * 60 - m + 1440) % 1440 || 60; }
+    row.len = len;
+    return row;
+  });
+}
+const rowEnd = (r) => (r.allDay ? addDays(r.at, 1).getTime() : r.at + r.len * MIN);
+/** [word for the user, whether to leave it unticked] */
+function checkRow(r, items, now) {
+  if (r.type === 'note') return ['', false];
+  if (!r.repeat && (r.type === 'event' ? rowEnd(r) : r.at) <= now) return ['This has already passed.', true];
+  const same = onDate(items, r.at);
+  if (same.some((x) => x.at === r.at && x.title.trim().toLowerCase() === r.title.trim().toLowerCase())) return ['Already in My day.', true];
+  const clash = r.type === 'event' && !r.allDay && same.find((x) => x.type === 'event' && !x.allDay && !x.done && x.at < rowEnd(r) && x.end > r.at);
+  return [clash ? 'Same time as “' + clash.title + '”.' : '', false];
+}
+const rowWhen = (r) => (r.type === 'note' ? 'Saved in Notes' : [r.repeat ? 'Every ' + dayLabelFull(r.at) : dayLabel(r.at), r.allDay ? 'all day' : r.type === 'event' ? hm(r.at) + ' to ' + hm(rowEnd(r)) : hm(r.at), r.type === 'event' && r.place].filter(Boolean).join(' · '));
+const dayLabelFull = (t) => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][new Date(t).getDay()];
+function rowItem(r) {
+  const title = r.title.trim(), id = newId();
+  if (r.type === 'note') return { id, text: title, at: Date.now() };
+  const at = r.type === 'event' && r.allDay ? dayStart(r.at).getTime() : r.at, x = { id, type: r.type, title, repeat: r.repeat };
+  if (r.type === 'reminder') return { ...x, at: r.repeat ? nextTime({ repeat: r.repeat, at }, Date.now()) : at };
+  return { ...x, at, end: r.allDay ? addDays(at, 1).getTime() : at + r.len * MIN, allDay: r.allDay, place: r.place };
+}
+function examplePhoto(now) {
+  return [
+    { type: 'event', title: 'Maths', weekday: 1, date: '', start: '08:00', end: '08:45', place: 'Room 12' },
+    { type: 'event', title: 'School trip', weekday: null, date: localDay(addDays(now, 6)), start: '', end: '', place: 'Zoo' },
+    { type: 'reminder', title: 'Bring the signed form', weekday: null, date: localDay(addDays(now, 2)), start: '', end: '', place: '' },
+    { type: 'note', title: 'Class teacher: room 7', weekday: null, date: '', start: '', end: '', place: '' },
+  ];
+}
+async function shrink(asset) {
+  const job = ImageManipulator.manipulate(asset.uri), long = Math.max(asset.width, asset.height);
+  if (long > 1600) job.resize(asset.width >= asset.height ? { width: 1600 } : { height: 1600 });
+  const out = await (await job.renderAsync()).saveAsync({ format: SaveFormat.JPEG, compress: 0.65, base64: true });
+  return { uri: out.uri, base64: out.base64.replace(/^data:[^,]*,/, '') };
+}
+async function ask(url, options, signal) {
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 75000), end = () => stop.abort();
+  signal.addEventListener('abort', end);
+  try { return await fetch(url, { ...options, signal: stop.signal }); }
+  finally { clearTimeout(t); signal.removeEventListener('abort', end); }
+}
+function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
+  const server = serverOf(set);
+  const [step, setStep] = useState('pick'); // pick, allow, reading, check
+  const [wish, setWish] = useState(null); // what to do once photo reading is allowed
+  const [photo, setPhoto] = useState('');
+  const [rows, setRows] = useState([]);
+  const [open, setOpen] = useState(null);
+  const [example, setExample] = useState(false);
+  const [error, setError] = useState('');
+  const [address, setAddress] = useState('');
+  const [busy, setBusy] = useState(false);
+  const stop = useRef(null);
+  if (!stop.current) stop.current = new AbortController();
+  useEffect(() => () => stop.current.abort(), []);
+  const gone = () => stop.current.signal.aborted;
+
+  async function connect() {
+    const host = address.trim().replace(/^https?:\/\//i, '').replace(/[/?#].*$/, '');
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host)) return setError('That does not look like an address. It ends in workers.dev.');
+    setBusy(true); setError('');
+    try {
+      const r = await ask('https://' + host + '/', {}, stop.current.signal);
+      if (!(await r.text()).includes('panda is awake')) throw new Error('other');
+      if (!gone()) { cheer(); onChange({ server: 'https://' + host }); }
+    } catch (e) { if (!gone()) setError('No panda answered there. Check the address, or wait a minute if you have just made it.'); }
+    return gone() ? undefined : setBusy(false);
+  }
+  function show(found, isExample) {
+    const now = Date.now(), list = fromPhoto(found, now).map((r) => ({ ...r, on: !checkRow(r, items, now)[1] }));
+    setExample(isExample); setRows(list); setOpen(null); setError('');
+    if (list.length) { cheer(); setStep('check'); } else { setStep('pick'); setError('I could not find any plans in that photo. Try again closer up, with more light.'); }
+  }
+  async function take(camera) {
+    if (busy) return;
+    setError(''); setBusy(true);
+    try {
+      if (camera && NATIVE && !(await ImagePicker.requestCameraPermissionsAsync()).granted) { setError('The camera is not allowed. Turn it on in the iPhone Settings, or choose a photo instead.'); return; }
+      const r = await (camera ? ImagePicker.launchCameraAsync : ImagePicker.launchImageLibraryAsync)({ mediaTypes: ['images'], quality: 1 });
+      if (gone() || r.canceled || !r.assets || !r.assets.length) return;
+      const small = await shrink(r.assets[0]);
+      if (gone()) return;
+      setPhoto(small.uri); setStep('reading');
+      const phone = set.device || newId() + newId();
+      if (!set.device) onChange({ device: phone });
+      let answer, status = 0;
+      try {
+        const res = await ask(server + '/read', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ photo: small.base64, phone, today: localDay(Date.now()) }) }, stop.current.signal);
+        status = res.status; answer = await res.json();
+      } catch (e) { answer = { error: status ? 'ai' : 'offline' }; }
+      if (gone()) return;
+      if (status === 200 && Array.isArray(answer.items)) show(answer.items, false);
+      else { setStep('pick'); setError(PHOTO_ERRORS[answer.error] || 'The panda could not read it this time. Try once more.'); }
+    } catch (e) { if (!gone()) { setStep('pick'); setError('That photo could not be opened. Try another one.'); } }
+    finally { if (!gone()) setBusy(false); }
+  }
+  const want = (camera) => { if (set.photoOk) take(camera); else { setWish({ camera }); setError(''); setStep('allow'); } };
+  const change = (key, p) => { setError(''); setRows((l) => l.map((r) => (r.key === key ? { ...r, ...p } : r))); };
+  const picked = rows.filter((r) => r.on);
+  function add() {
+    const now = Date.now(), bad = picked.find((r) => !r.title.trim()) || picked.find((r) => r.type === 'reminder' && !r.repeat && r.at <= now);
+    if (!picked.length) { setError('Tick at least one.'); return null; }
+    if (bad) { setOpen(bad.key); setError(bad.title.trim() ? '“' + bad.title.trim() + '”: ' + PAST : 'One of them has no name.'); return null; }
+    return () => onAdd(picked.map((r) => [r.type === 'note' ? 'notes' : 'items', rowItem(r)]));
+  }
+  const oops = error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null;
+  const face = (mood, act) => <View style={{ alignItems: 'center', paddingTop: 34, paddingBottom: 12 }}><Panda label="Panda reading" size={92} mood={mood} skin={pal.skin} wear={pal.wear} act={act} /></View>;
+
+  return (
+    <Sheet title={step === 'check' ? 'I found ' + rows.length : 'Show the panda'} onClose={onClose} action={step === 'check' && picked.length ? 'Add ' + picked.length : ''} onAction={add}>{(out) => {
+      if (step === 'allow') {
+        return (
+          <Appear>
+            {face('happy')}
+            <Text style={[s.body, { marginBottom: 10 }]}>To read a photo, My day sends it over the internet to an AI (Google’s Gemma, running on Cloudflare).</Text>
+            <Text style={[s.body, { marginBottom: 10 }]}>The photo is used only to find your plans. My day does not keep it. You see what was found first, and nothing is added until you say so.</Text>
+            <Text style={s.hint}>Please do not show photos with passwords, bank details or health papers. You can turn this off again in Options.</Text>
+            <Btn label="Allow and continue" kind="blue" onPress={() => { onChange({ photoOk: true }); setStep('pick'); take(wish.camera); }} />
+            <View style={{ marginTop: 8 }}><Btn label="Not now" onPress={() => setStep('pick')} /></View>
+          </Appear>
+        );
+      }
+      if (step === 'reading') return <Reading photo={photo} face={face} />;
+      if (step === 'check') {
+        return (
+          <Appear>
+            <Text style={s.hint}>{example ? 'This is an example, no photo was sent. ' : 'I can misread things, so please check. '}Tap one to change it.</Text>
+            {rows.map((r) => {
+              const [word] = checkRow(r, items, Date.now()), isOpen = open === r.key;
+              return (
+                <View key={r.key} style={[s.card, { backgroundColor: C.raise, padding: 12, marginBottom: 10, opacity: r.on || isOpen ? 1 : 0.6 }]}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: r.on }} accessibilityLabel={'Add ' + r.title} hitSlop={10} onPress={() => { buzz(); change(r.key, { on: !r.on }); }}
+                      style={[s.check, { borderColor: r.on ? C.blue : C.dim }, r.on && { backgroundColor: C.blue }]}>{r.on ? <Ionicons name="checkmark" size={18} color={C.onBlue} /> : null}</Pressable>
+                    <Pressable accessibilityRole="button" accessibilityLabel={'Change ' + r.title} accessibilityState={{ expanded: isOpen }} style={{ flex: 1 }} onPress={() => { buzz(); smooth(); Keyboard.dismiss(); setOpen(isOpen ? null : r.key); }}>
+                      <Text style={s.itemT}>{r.title || 'No name'}</Text>
+                      <Text style={[s.dim, { marginTop: 2 }]}>{rowWhen(r)}</Text>
+                      {word || (r.guess && r.type !== 'note') ? <Text style={{ color: C.gold, fontSize: 14, marginTop: 3 }}>{[r.type !== 'note' && r.guess, word].filter(Boolean).join(' ')}</Text> : null}
+                    </Pressable>
+                    <Ionicons name={isOpen ? 'chevron-up' : 'chevron-down'} size={18} color={C.dim} />
+                  </View>
+                  {isOpen ? (
+                    <View style={{ marginTop: 12 }}>
+                      <TextInput accessibilityLabel="Name" style={[s.input, { backgroundColor: C.sheet, fontSize: 17 }]} value={r.title} onChangeText={(title) => change(r.key, { title })} keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={200} />
+                      <View style={[s.wrap, { marginBottom: r.type === 'note' ? 0 : 8 }]}>{TYPES.map(([k, l]) => <Chip key={k} label={l} on={r.type === k} onPress={() => change(r.key, { type: k, allDay: k === 'event' && r.allDay })} />)}</View>
+                      {r.type === 'note' ? null : <View style={[s.row, { marginBottom: 0 }]}><Text style={s.rowT}>When</Text><When label="When" value={r.at} mode={r.allDay ? 'date' : 'datetime'} onPick={(at) => change(r.key, { at, guess: '' })} /></View>}
+                      {r.type === 'note' ? null : <View style={[s.row, { marginBottom: 0 }]}><Text style={s.rowT}>Every week</Text><Switch accessibilityLabel="Every week" value={r.repeat === 'weekly'} onValueChange={(w) => change(r.key, { repeat: w ? 'weekly' : '' })} trackColor={{ true: C.green, false: C.track }} /></View>}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+            {oops}
+            <Btn label={picked.length ? 'Add ' + picked.length + ' to My day' : 'Nothing ticked'} kind="blue" disabled={!picked.length} onPress={() => { const then = add(); if (then) out(then); }} />
+            <View style={{ marginTop: 8 }}><Btn label="Another photo" onPress={() => { setRows([]); setError(''); setStep('pick'); }} /></View>
+          </Appear>
+        );
+      }
+      return (
+        <Appear>
+          {face(error ? 'worried' : 'happy')}
+          <Text style={[s.body, { textAlign: 'center', marginBottom: 16 }]}>Show me a timetable, a letter, a poster or a chat. I will find the plans in it.</Text>
+          {server ? <>
+            {oops}
+            <Btn label="Take a photo" kind="blue" disabled={busy} onPress={() => want(true)} />
+            <View style={{ marginTop: 8, marginBottom: 8 }}><Btn label="Choose a photo" disabled={busy} onPress={() => want(false)} /></View>
+          </> : <>
+            <Text style={s.sec}>Connect the photo reader</Text>
+            <TextInput accessibilityLabel="Photo reader address" style={[s.input, { fontSize: 16 }]} value={address} onChangeText={(t) => { setAddress(t); setError(''); }} placeholder="myday-panda.your-name.workers.dev" placeholderTextColor={C.dim}
+              autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go" onSubmitEditing={connect} keyboardAppearance={C.dark ? 'dark' : 'light'} />
+            {oops}
+            <View style={{ marginBottom: 8 }}><Btn label={busy ? 'Looking for the panda…' : 'Connect'} kind="blue" disabled={busy || !address.trim()} onPress={connect} /></View>
+          </>}
+          <Btn label="Try an example" disabled={busy} onPress={() => show(examplePhoto(Date.now()), true)} />
+        </Appear>
+      );
+    }}</Sheet>
+  );
+}
+const READING = ['Let me have a look…', 'Hmm, looking for dates…', 'Checking the times…', 'Almost there…'];
+function Reading({ photo, face }) {
+  const [n, setN] = useState(0);
+  useEffect(() => { const t = setInterval(() => setN((x) => x + 1), 3200); return () => clearInterval(t); }, []);
+  return (
+    <Appear style={{ alignItems: 'center', paddingBottom: 10 }}>
+      <Image accessibilityLabel="Your photo" source={{ uri: photo }} style={{ width: 190, height: 190, borderRadius: 18, backgroundColor: C.raise }} resizeMode="cover" />
+      {face('happy', { name: n % 2 ? 'nod' : 'munch', key: n })}
+      <Text accessibilityLiveRegion="polite" style={s.body}>{READING[Math.min(n, READING.length - 1)]}</Text>
+    </Appear>
+  );
+}
+
 // ---------- options ----------
 function Row({ label, children }) { return <View style={s.row}><Text style={[s.rowT, { flex: 1 }]}>{label}</Text>{children}</View>; }
 const levelOf = (xp) => Math.floor(xp / PER_LEVEL) + 1;
@@ -1315,7 +1539,9 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       <Row label="Moving background"><Switch accessibilityLabel="Moving background" value={set.alive} trackColor={{ true: C.green, false: C.track }} onValueChange={(alive) => onChange({ alive })} /></Row>
       <Row label="Vibrate on taps"><Switch accessibilityLabel="Vibrate on taps" value={set.haptics} trackColor={{ true: C.green, false: C.track }} onValueChange={(haptics) => onChange({ haptics })} /></Row>
       <Text style={s.sec}>Your data</Text>
-      <Text style={s.hint}>Everything is stored only on this device.</Text>
+      <Text style={s.hint}>Everything is stored only on this device.{set.photoOk ? ' Photos you show the panda are sent to be read, and My day does not keep them.' : ''}</Text>
+      {set.photoOk ? <Row label="Allow photo reading"><Switch accessibilityLabel="Allow photo reading" value trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ photoOk: false })} /></Row> : null}
+      {set.server ? <View style={{ marginBottom: 8 }}><Btn label="Disconnect the photo reader" onPress={() => onChange({ server: '' })} /></View> : null}
       <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
     </>}</Sheet>
   );
@@ -1545,7 +1771,7 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
+const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, server: '', device: '', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
 const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -1665,6 +1891,7 @@ function Main() {
     setMenu(false);
     if (type === 'note') return setSheet({ note: {} });
     if (type === 'say') return setSheet({ say: true });
+    if (type === 'photo') return setSheet({ photo: true });
     const hour = quickTimes()[0][1], h = new Date(hour);
     const other = !sameDay(day, Date.now()) && day > Date.now() && tab !== 'focus';
     return setSheet({ item: { type, at: other ? new Date(day).setHours(h.getHours(), h.getMinutes()) : hour } });
@@ -1679,6 +1906,14 @@ function Main() {
     const ok = await askToNotify().catch(() => false);
     if (ok) setDb((d) => ({ ...d }));
     else setToast({ text: 'Saved, but notifications are off, so it will not ring. Turn them on in Settings.' });
+  }
+  function addMany(list) {
+    const ids = list.map((x) => x[1].id), of = (k) => list.filter((x) => x[0] === k).map((x) => x[1]), items = of('items');
+    setDb((d) => ({ ...d, items: [...d.items, ...items], notes: [...d.notes, ...of('notes')] }));
+    if (items.length) { setDay(dayStart(Math.min(...items.map((x) => x.at))).getTime()); if (tab !== 'calendar') go('home'); } else go('notes');
+    react('party', 'Got it all. I will remember.');
+    setToast({ text: 'Added ' + list.length, undo: () => { smooth(); setDb((d) => ({ ...d, items: d.items.filter((x) => !ids.includes(x.id)), notes: d.notes.filter((x) => !ids.includes(x.id)) })); } });
+    if (items.some((x) => !x.allDay)) askToNotify().then((ok) => { if (ok) setDb((d) => ({ ...d })); }).catch(() => {});
   }
   function finish(id, done, pts) {
     if (done && NATIVE) Notifications.dismissNotificationAsync(id).catch(() => {});
@@ -1773,8 +2008,8 @@ function Main() {
       </Animated.ScrollView>
       {menu ? <Pressable accessibilityLabel="Close menu" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0' }]} onPress={() => setMenu(false)} /> : null}
       {menu ? (
-        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['say', 'Say it', 'mic-outline'], ['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline']].map(([k, l, i], n) => (
-          <Appear key={k} i={3 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
+        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['photo', 'Show the panda', 'camera-outline'], ['say', 'Say it', 'mic-outline'], ['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline']].map(([k, l, i], n) => (
+          <Appear key={k} i={4 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
         ))}</View>
       ) : null}
       {toast ? (
@@ -1799,6 +2034,7 @@ function Main() {
       {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={removeItem} /> : null}
       {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(n) => remove('notes', n)} onSave={saveNote} /> : null}
       {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
+      {sheet && sheet.photo ? <PhotoSheet set={db.set} items={db.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
       {sheet && sheet.wardrobe ? <WardrobeSheet set={db.set} xp={db.xp} mood={pal.mood} now={now} onChange={setOption} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.options ? <OptionsSheet set={db.set} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); setToast({ text: 'Everything was erased.' }); }} /> : null}
     </View>

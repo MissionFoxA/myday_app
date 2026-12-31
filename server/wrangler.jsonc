@@ -1,0 +1,11 @@
+{
+  "name": "myday-panda",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "ai": { "binding": "AI" },
+  "durable_objects": { "bindings": [{ "name": "COUNTER", "class_name": "Counter" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }],
+  // photos per UTC day: one phone, one internet address, everybody together
+  "vars": { "PER_PHONE": 20, "PER_ADDRESS": 60, "PER_DAY": 200 }
+}
