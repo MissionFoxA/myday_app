@@ -1563,7 +1563,7 @@ function WakeScreen({ db, now, look, pal, onUp, onSnooze }) {
       <Backdrop look={look} on={db.set.alive} />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingTop: inset.top, paddingBottom: inset.bottom + 24 }}>
         <Text style={[s.clock, { fontSize: 76 }]}>{hm(now)}</Text>
-        <Text style={[s.body, { textAlign: 'center', marginBottom: 28 }]}>{(db.set.name.trim() ? 'Good morning, ' + db.set.name.trim() + '!' : 'Good morning!') + (first ? ' First today: ' + first.title + ' at ' + hm(first.at) + '.' : '')}</Text>
+        <Text style={[s.body, { textAlign: 'center', marginBottom: 28 }]}>{db.set.name.trim() ? 'Good morning, ' + db.set.name.trim() + '!' : 'Good morning!'}{first ? <> First today: <Text style={s.hot}>{first.title}</Text> at {hm(first.at)}.</> : null}</Text>
         <Panda label="Sleepy panda" size={130} mood="sleepy" skin={pal.skin} wear={pal.wear} />
         <View style={{ alignSelf: 'stretch', maxWidth: 420, width: '100%', marginHorizontal: 'auto', marginTop: 40, gap: 10 }}>
           <Press accessibilityLabel="I'm up" onPress={onUp} style={[s.btn, { minHeight: 64, borderRadius: 32, backgroundColor: C.blue }]}><Text style={[s.btnT, { color: C.onBlue, fontSize: 20 }]}>I’m up</Text></Press>
@@ -1724,9 +1724,8 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, ...rest })
   const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
   const mood = moodOf(db, now);
   const hello = hr < 5 ? 'Still up?' : hr < 12 ? 'Morning!' : hr < 18 ? 'Hey!' : 'Evening!';
-  const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.') +
-    (next ? ' Up next: ' + next.title + ' at ' + hm(next.at) + '.' : '') +
-    (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
+  const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.');
+  const slipped = (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
   return (
     <>
       <Head title={db.set.name.trim() ? 'Hi ' + db.set.name.trim() : 'My day'}>
@@ -1754,7 +1753,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, ...rest })
         );
       })}</View>
       {sameDay(day, now) ? (
-        <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || say}</Text></View></View>
+        <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || <>{say}{next ? <> Up next: <Text style={s.hot}>{next.title}</Text> at {hm(next.at)}.</> : null}{slipped}</>}</Text></View></View>
       ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
       {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
       {sameDay(day, now) && bed ? (
@@ -2214,7 +2213,7 @@ const makeStyles = (C) => StyleSheet.create({
   h2: { color: C.text, fontSize: 18, fontWeight: '600', marginBottom: 10, marginTop: 4 },
   big: { color: C.text, fontSize: 22, fontWeight: '700', marginVertical: 4 },
   body: { color: C.text, fontSize: 16, lineHeight: 22 },
-  dim: { color: C.dim, fontSize: 14 },
+  dim: { color: C.dim, fontSize: 14 }, hot: { color: C.gold, fontWeight: '700' },
   empty: { color: C.dim, fontSize: 16, textAlign: 'center', paddingVertical: 30 },
   link: { color: C.blue, fontSize: 17 },
   card: { backgroundColor: C.card, borderRadius: 20, borderWidth: 1, borderColor: C.line },
