@@ -87,6 +87,69 @@ function dayLabel(t) {
   return DAY_NAMES[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3);
 }
 const onDay = (x, day) => x.at < addDays(day, 1).getTime() && Math.max(x.end || 0, x.at + 1) > dayStart(day).getTime();
+
+// ---------- repeating items ----------
+// A repeating item is stored once. `expand` turns it into one entry per day, with the id "item@day".
+// doneOn / skip / moved hold what happened to single days, by day.
+const REPEATS = [['', 'Never'], ['daily', 'Every day'], ['weekdays', 'Weekdays'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']];
+const dayKey = (t) => { const d = new Date(t); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+const lastOf = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+function fallsOn(x, d) {
+  const a = new Date(x.at);
+  if (d < dayStart(x.at)) return false;
+  if (x.repeat === 'daily') return true;
+  if (x.repeat === 'weekdays') return d.getDay() > 0 && d.getDay() < 6;
+  if (x.repeat === 'weekly') return d.getDay() === a.getDay();
+  const sameDate = d.getDate() === Math.min(a.getDate(), lastOf(d));
+  return x.repeat === 'monthly' ? sameDate : sameDate && d.getMonth() === a.getMonth();
+}
+const atTimeOf = (d, t) => { const a = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), a.getHours(), a.getMinutes()).getTime(); };
+function single(x, key, at) {
+  const span = (x.end || 0) - x.at;
+  return { ...x, id: x.id + '@' + key, key, at, ...(x.end ? { end: x.allDay ? addDays(at, 1).getTime() : at + span } : {}), done: !!(x.doneOn && x.doneOn[key]) };
+}
+/** Everything that touches the time from `from` up to `to`, with repeating items written out day by day. */
+function expand(items, from, to) {
+  const out = [], a = dayStart(from).getTime(), b = new Date(to).getTime();
+  const add = (x) => { if (x.at < b && Math.max(x.end || 0, x.at + 1) > a) out.push(x); };
+  items.forEach((x) => {
+    if (!x.repeat) return add(x);
+    const moved = x.moved || {}, skip = x.skip || {};
+    for (let d = addDays(Math.max(a, x.at), -1); d.getTime() < b; d = addDays(d, 1)) {
+      const k = dayKey(d);
+      if (fallsOn(x, d) && !skip[k] && !moved[k]) add(single(x, k, atTimeOf(d, x.at)));
+    }
+    return Object.keys(moved).forEach((k) => { if (!skip[k]) add(single(x, k, moved[k])); });
+  });
+  return out;
+}
+const onDate = (items, day) => expand(items, day, addDays(day, 1));
+/** Unfinished one-off reminders from the past, plus today's. A repeating one only counts on its own day, so it never piles up. */
+const lateOnes = (items, now) => items.filter((x) => !x.repeat && x.at < dayStart(now).getTime()).concat(onDate(items, now)).filter((x) => x.type === 'reminder' && !x.done && x.at < now);
+/** The first time a repeating item happens after `t`. */
+function nextTime(x, t) {
+  for (let i = 0, d = dayStart(Math.max(t, x.at)); i < 800; i++, d = addDays(d, 1)) if (fallsOn(x, d) && atTimeOf(d, x.at) > t) return atTimeOf(d, x.at);
+  return x.at;
+}
+/** Changes one stored item by the id of a single day of it; `fn` gets the item and the day. */
+const change1 = (items, id, fn) => { const [base, key] = id.split('@'); return items.map((x) => (x.id === base ? fn(x, key) : x)); };
+const setDone = (items, id, done) => change1(items, id, (x, k) => (k ? { ...x, doneOn: { ...x.doneOn, [k]: done } } : { ...x, done }));
+const moveTo = (items, id, at) => change1(items, id, (x, k) => (k ? { ...x, moved: { ...x.moved, [k]: at } } : { ...x, at, ...(x.end ? { end: at + x.end - x.at } : {}) }));
+const skipDay = (items, id) => change1(items, id, (x, k) => ({ ...x, skip: { ...x.skip, [k]: true } }));
+const isDone = (items, id) => { const [base, k] = id.split('@'), x = items.find((y) => y.id === base); return !x || !!(k ? x.doneOn && x.doneOn[k] : x.done); };
+/** Saves an edit made on one day of a repeating item, for that day only or for all of them. */
+function saveRepeat(items, was, x, all) {
+  const [base, key] = was.id.split('@'), plain = { ...x };
+  ['key', 'doneOn', 'skip', 'moved'].forEach((k) => delete plain[k]);
+  if (!all) return [...skipDay(items, was.id), { ...plain, id: newId(), repeat: '', done: !!was.done }];
+  return items.map((o) => {
+    if (o.id !== base) return o;
+    if (!x.repeat) return { ...plain, id: base, done: !!was.done };
+    const shift = Math.round((dayStart(x.at) - dayStart(was.at)) / (24 * 60 * MIN));
+    const at = x.repeat === o.repeat ? atTimeOf(addDays(o.at, shift), x.at) : x.at;
+    return { ...o, ...plain, id: base, done: false, at, moved: {}, ...(x.end ? { end: x.allDay ? addDays(at, 1).getTime() : at + x.end - x.at } : {}) };
+  });
+}
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 // ---------- reads "call mum tomorrow at 17:00" (same code as the web app) ----------
@@ -514,11 +577,34 @@ function apiParseSpoken(text) {
 function noteText(text) {
   try { const p = LocalParse(text); return p.type === 'note' ? p.text : text; } catch (e) { return text; }
 }
+// "every day", "every Monday", "minden nap", "minden kedden"...
+const EVERY = [
+  [/(^|\s)(every day|every (morning|evening)|minden ?nap|naponta)(?=[\s,.]|$)/i, 'daily'],
+  [/(^|\s)(every weekday|(on )?weekdays|minden hétköznap|hétköznaponként)(?=[\s,.]|$)/i, 'weekdays'],
+  [/(^|\s)(every week|minden héten|hetente)(?=[\s,.]|$)/i, 'weekly'],
+  [/(^|\s)(every month|minden hónapban|havonta)(?=[\s,.]|$)/i, 'monthly'],
+  [/(^|\s)(every year|minden évben|évente)(?=[\s,.]|$)/i, 'yearly'],
+];
+const EVERY_DAY = /(^|\s)(?:every|minden)\s+((?:mon|tues|wednes|thurs|fri|satur|sun)day|hétfőn?|kedden?|szerdán?|szerda|csütörtökön?|pénteken?|szombaton?|vasárnap)(?=[\s,.]|$)/i;
+/** What the text says about time: { title, at, repeat }. `at` is null when it only says how often. */
 function readTime(text) {
-  try {
-    const p = LocalParse(text);
-    return p && p.type === 'reminder' && p.due ? { title: p.title, at: new Date(p.due).getTime() } : null;
-  } catch (e) { return null; }
+  let rest = text, repeat = '';
+  const rule = EVERY.find((r) => r[0].test(text));
+  if (EVERY_DAY.test(text)) { repeat = 'weekly'; rest = text.replace(EVERY_DAY, '$1$2'); }
+  else if (rule) { repeat = rule[1]; rest = text.replace(rule[0], '$1'); }
+  rest = rest.replace(/\s{2,}/g, ' ').trim();
+  let p = null;
+  // "at 8" for something daily means 8 in the morning, not the next 8 o'clock from now
+  const daily = repeat === 'daily' || repeat === 'weekdays';
+  try { p = LocalParse(daily && /\d/.test(rest) ? rest + ' tomorrow' : rest); } catch (e) { p = null; }
+  if (!p || p.type !== 'reminder' || !p.due) return repeat && rest ? { title: rest.charAt(0).toUpperCase() + rest.slice(1), at: null, repeat } : null;
+  let at = new Date(p.due).getTime();
+  if (/every evening/i.test(text) && new Date(at).getHours() < 12) at += 12 * 60 * MIN;
+  if (repeat) {
+    const early = { repeat, at: atTimeOf(addDays(at, daily ? -1 : 0), at) };
+    at = nextTime(early, Date.now());
+  }
+  return { title: p.title, at, repeat };
 }
 
 // ---------- panda (same drawing as the web app) ----------
@@ -642,10 +728,10 @@ async function askToNotify() {
 /** Everything that should still ring, soonest first. iPhones keep at most 64 waiting. */
 function alarmsFor(db, now) {
   const out = [];
-  db.items.forEach((x) => {
+  expand(db.items, now, addDays(now, 30)).forEach((x) => {
     if (x.done || x.allDay) return;
     const at = x.type === 'event' ? x.at - db.set.lead * MIN : x.at;
-    if (at > now) out.push({ id: x.id, at, title: x.title, body: x.type === 'event' ? 'Starts at ' + hm(x.at) : 'Reminder · ' + hm(x.at) });
+    if (at > now) out.push({ id: x.id, at, kind: x.type, title: x.title, body: x.type === 'event' ? 'Starts at ' + hm(x.at) : 'Reminder · ' + hm(x.at) });
   });
   const f = db.focus;
   if (f && f.limit && !f.pausedAt) {
@@ -659,13 +745,23 @@ function alarmsFor(db, now) {
       const day = addDays(now, i), at = new Date(day).setHours(Math.floor(mins / 60), mins % 60, 0, 0);
       if (at <= now) continue;
       const about = k === 'brief' ? day : addDays(day, 1);
-      const list = db.items.filter((x) => !x.done && onDay(x, about)).sort((a, b) => a.at - b.at), first = list.find((x) => !x.allDay);
+      const list = onDate(db.items, about).filter((x) => !x.done).sort((a, b) => a.at - b.at), first = list.find((x) => !x.allDay);
       const word = k === 'brief' ? 'today' : 'tomorrow';
       out.push({ id: k + i, at, title: k === 'brief' ? 'Your day' : 'Evening wrap-up',
         body: list.length ? list.length + (list.length === 1 ? ' thing ' : ' things ') + word + (first ? '. First: ' + first.title + ' at ' + hm(first.at) : '') + '.' : 'Nothing planned ' + word + '.' });
     }
   });
-  return out.sort((a, b) => a.at - b.at).slice(0, 60);
+  out.sort((a, b) => a.at - b.at);
+  if (!db.items.some((x) => x.repeat) && out.length <= 60) return out;
+  // repeating items never end but the iPhone's list does, so the last one asks to open the app, which refills it
+  const first = out.slice(0, 59), end = first[first.length - 1];
+  return end ? [...first, { id: 'refill', at: end.at + MIN, title: 'Open My day', body: 'So your next reminders can keep ringing.' }] : first;
+}
+if (NATIVE) {
+  Notifications.setNotificationCategoryAsync('reminder', [
+    { identifier: 'done', buttonTitle: 'Done', options: { opensAppToForeground: false } },
+    { identifier: 'snooze', buttonTitle: 'In 15 min', options: { opensAppToForeground: false } },
+  ]).catch(() => {});
 }
 let alarmQueue = Promise.resolve();
 function syncAlarms(db) {
@@ -676,7 +772,7 @@ function syncAlarms(db) {
     for (const a of alarmsFor(db, Date.now())) {
       await Notifications.scheduleNotificationAsync({
         identifier: a.id,
-        content: { title: a.title, body: a.body, sound: true },
+        content: { title: a.title, body: a.body, sound: true, data: { item: a.kind ? a.id : '' }, ...(a.kind === 'reminder' ? { categoryIdentifier: 'reminder' } : {}) },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(a.at) },
       });
     }
@@ -789,7 +885,9 @@ function quickTimes() {
   return [['In 1 hour', hour.getTime()]].concat(eve > n ? [['This evening', eve.getTime()]] : [], [['Tomorrow 9:00', t.getTime()]]);
 }
 function ItemSheet({ item, onClose, onSave, onDelete }) {
-  const isNew = !item.id, event = item.type === 'event';
+  const isNew = !item.id, event = item.type === 'event', series = !!item.key;
+  const [often, setOften] = useState(isNew ? null : item.repeat || '');
+  const [ask, setAsk] = useState(null); // a repeating item: only this day, or all of them?
   const [title, setTitle] = useState(item.title || '');
   const [at, setAt] = useState(item.at);
   const [len, setLen] = useState(item.end ? Math.max(15, Math.round((item.end - item.at) / MIN)) : 60);
@@ -798,23 +896,37 @@ function ItemSheet({ item, onClose, onSave, onDelete }) {
   const [touched, setTouched] = useState(!isNew);
   const [error, setError] = useState('');
   const found = touched ? null : readTime(title);
-  const when = found ? found.at : at;
-  const pick = (t) => { setTouched(true); setAt(t); setError(''); };
+  const when = (found && found.at) || at, repeat = often !== null ? often : (found && found.repeat) || '';
+  const pick = (t) => { if (found) { setTitle(found.title); if (often === null) setOften(found.repeat); } setTouched(true); setAt(t); setError(''); };
   function save() {
     const name = (found && found.title ? found.title : title).trim();
     if (!name) { setError(event ? 'Give the event a name first.' : 'Write what to remind you about first.'); return null; }
-    if (!event && when <= Date.now() && (isNew || when !== item.at)) { setError(PAST); return null; }
-    const start = allDay && event ? dayStart(when).getTime() : when;
-    return () => onSave({
-      ...item, title: name, at: start,
+    if (!event && !repeat && when <= Date.now() && (isNew || when !== item.at)) { setError(PAST); return null; }
+    let start = allDay && event ? dayStart(when).getTime() : when;
+    if (repeat && (isNew || !series)) start = nextTime({ repeat, at: start }, event || !isNew ? start - 1 : Math.max(start - 1, Date.now()));
+    const x = {
+      ...item, title: name, at: start, repeat,
       ...(event ? { allDay, place: place.trim(), end: allDay ? addDays(start, 1).getTime() : start + len * MIN } : {}),
-    });
+    };
+    if (series) { Keyboard.dismiss(); setAsk({ word: 'Change', one: () => onSave(x, false), all: () => onSave(x, true) }); return null; }
+    return () => onSave(x);
+  }
+  if (ask) {
+    return (
+      <Sheet title={ask.word + ' repeating ' + item.type} onClose={onClose}>{(out) => (
+        <Appear style={{ gap: 10 }}>
+          <Text style={s.hint}>“{item.title}” repeats. What do you want to {ask.word.toLowerCase()}?</Text>
+          <Btn label={'Only ' + dayLabel(item.at).replace(/^T|^Y/, (c) => (/^(To|Ye)/.test(dayLabel(item.at)) ? c.toLowerCase() : c))} kind={ask.word === 'Delete' ? 'red' : 'blue'} onPress={() => out(ask.one)} />
+          <Btn label="All of them" kind={ask.word === 'Delete' ? 'red' : 'grey'} onPress={() => out(ask.all)} />
+        </Appear>
+      )}</Sheet>
+    );
   }
   return (
     <Sheet title={(isNew ? 'New ' : 'Edit ') + item.type} action={isNew ? 'Add' : 'Save'} onClose={onClose} onAction={save}>{(out) => <>
       <TextInput style={s.input} value={title} onChangeText={(t) => { setTitle(t); setError(''); }} autoFocus={isNew} placeholderTextColor={C.dim}
         placeholder={event ? 'Football practice Friday 16:00' : 'Call mum tomorrow at 17:00'} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} onSubmitEditing={() => { const then = save(); if (then) out(then); }} maxLength={200} />
-      {found ? <Text style={s.hint}>Time found: {dayLabel(found.at)} {hm(found.at)}. Saved as “{found.title}”.</Text> : null}
+      {found ? <Text style={s.hint}>{found.at ? 'Time found: ' + dayLabel(found.at) + ' ' + hm(found.at) + '. ' : ''}Saved as “{found.title}”.</Text> : null}
       {!event ? <View style={s.wrap}>{quickTimes().map(([l, t]) => <Chip key={l} label={l} on={when === t} onPress={() => pick(t)} />)}</View> : null}
       {event ? (
         <View style={s.row}><Text style={s.rowT}>All day</Text><Switch accessibilityLabel="All day" value={allDay} onValueChange={setAllDay} trackColor={{ true: C.blue }} /></View>
@@ -823,6 +935,8 @@ function ItemSheet({ item, onClose, onSave, onDelete }) {
         <Text style={s.rowT}>When</Text>
         <When label="When" value={when} onPick={pick} mode={allDay && event ? 'date' : 'datetime'} />
       </View>
+      <Text style={[s.sec, { marginTop: 0 }]}>Repeat</Text>
+      <View style={s.wrap}>{REPEATS.map(([k, l]) => <Chip key={k} label={l} on={repeat === k} onPress={() => { setOften(k); setError(''); }} />)}</View>
       {event && !allDay ? (
         <View style={s.wrap}>{[...new Set([30, 60, 90, 120, len])].sort((a, b) => a - b).map((m) => (
           <Chip key={m} label={m % 60 ? (m > 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min') : m / 60 + ' h'} on={len === m} onPress={() => setLen(m)} />
@@ -830,7 +944,7 @@ function ItemSheet({ item, onClose, onSave, onDelete }) {
       ) : null}
       {event ? <TextInput style={[s.input, { fontSize: 16 }]} value={place} onChangeText={setPlace} placeholder="Place (optional)" placeholderTextColor={C.dim} maxLength={120} /> : null}
       {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
-      {!isNew ? <View style={{ marginTop: 10 }}><Btn label={'Delete ' + item.type} kind="red" onPress={() => out(() => onDelete(item))} /></View> : null}
+      {!isNew ? <View style={{ marginTop: 10 }}><Btn label={'Delete ' + item.type} kind="red" onPress={() => { if (series) setAsk({ word: 'Delete', one: () => onDelete(item, false), all: () => onDelete(item, true) }); else out(() => onDelete(item)); }} /></View> : null}
     </>}</Sheet>
   );
 }
@@ -850,13 +964,13 @@ function SaySheet({ onClose, onItem, onNote }) {
   const [text, setText] = useState('');
   const [picked, setPicked] = useState(null);
   const [error, setError] = useState('');
-  const found = readTime(text), when = picked || (found && found.at), said = ((found && found.title) || text).trim(), name = said.charAt(0).toUpperCase() + said.slice(1);
+  const found = readTime(text), when = picked || (found && found.at), repeat = (found && found.repeat) || '', said = ((found && found.title) || text).trim(), name = said.charAt(0).toUpperCase() + said.slice(1);
   const change = (t) => { setText(t); setError(''); };
   function item(type) {
     if (!name) { setError('Say or type something first.'); return null; }
     if (!when) { setError('I did not hear a time. Pick one below, or save it as a note.'); return null; }
     if (when <= Date.now()) { setError(PAST); return null; }
-    return () => onItem({ type, title: name, at: when, ...(type === 'event' ? { end: when + 60 * MIN, allDay: false, place: '' } : {}) });
+    return () => onItem({ type, title: name, repeat, at: repeat ? nextTime({ repeat, at: when }, when - 1) : when, ...(type === 'event' ? { end: when + 60 * MIN, allDay: false, place: '' } : {}) });
   }
   return (
     <Sheet title="Say it" onClose={onClose}>{(out) => <>
@@ -867,7 +981,7 @@ function SaySheet({ onClose, onItem, onNote }) {
       {text.trim() ? (
         <Appear style={[s.card, { padding: 14, marginBottom: 14 }]}>
           <Text style={s.itemT}>{name}</Text>
-          <Text style={[s.dim, { marginTop: 3 }]}>{when ? dayLabel(when) + ' at ' + hm(when) : 'No time heard yet'}</Text>
+          <Text style={[s.dim, { marginTop: 3 }]}>{[when ? dayLabel(when) + ' at ' + hm(when) : 'No time heard yet', repeat && REPEATS.find((r) => r[0] === repeat)[1].toLowerCase()].filter(Boolean).join(' · ')}</Text>
         </Appear>
       ) : null}
       {text.trim() ? <View style={s.wrap}>{quickTimes().map(([l, t]) => <Chip key={l} label={l} on={when === t} onPress={() => { setPicked(t); setError(''); }} />)}</View> : null}
@@ -938,7 +1052,7 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
 }
 
 // ---------- one reminder or event in a list ----------
-function ItemCard({ x, now, onToggle, onOpen }) {
+function ItemCard({ x, now, onToggle, onOpen, onFix }) {
   const late = x.type === 'reminder' && !x.done && x.at < now;
   const live = x.type === 'event' && !x.allDay && !x.done && x.at <= now && x.end > now;
   const over = x.type === 'event' && x.end <= now;
@@ -957,14 +1071,20 @@ function ItemCard({ x, now, onToggle, onOpen }) {
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={[s.itemT, x.done && { textDecorationLine: 'line-through' }]}>{x.title}</Text>
-          {sub ? <Text style={[s.dim, live && { color: C.blue }]}>{sub}</Text> : null}
+          {sub || x.repeat ? <Text style={[s.dim, live && { color: C.blue }]}>{x.repeat ? <Ionicons name="repeat" size={13} color={live ? C.blue : C.dim} /> : null}{x.repeat ? ' ' : ''}{sub}</Text> : null}
+          {late ? <View style={s.fixes}>{fixes(x, now).map(([l, how]) => <Chip key={l} label={l} onPress={() => onFix(x, how)} />)}</View> : null}
         </View>
       </Press>
     </View>
   );
 }
+/** One-tap ways out of a missed reminder. */
+function fixes(x, now) {
+  const eve = new Date(now).setHours(19, 0, 0, 0), t = addDays(now, 1);
+  return [['In 15 min', () => Date.now() + 15 * MIN]].concat(eve > now + 30 * MIN ? [['Tonight', () => eve]] : [], [x.key ? ['Skip today', null] : ['Tomorrow', () => atTimeOf(t, x.at)]]);
+}
 function DayList({ db, day, now, ...rest }) {
-  const list = db.items.filter((x) => onDay(x, day)).sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.at - b.at);
+  const list = onDate(db.items, day).sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.at - b.at);
   if (!list.length) return <Appear key={'empty' + day}><Text style={s.empty}>Nothing planned. Tap + to add something.</Text></Appear>;
   const line = sameDay(day, now) ? list.findIndex((x) => !x.allDay && x.at > now) : -1;
   return list.map((x, i) => (
@@ -977,9 +1097,9 @@ function DayList({ db, day, now, ...rest }) {
 
 // ---------- screens ----------
 function Home({ db, now, day, setDay, go, options, ...rest }) {
-  const week = monday(day), today = db.items.filter((x) => onDay(x, now));
+  const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
   const open = today.filter((x) => !x.done && (x.type === 'reminder' || x.end > now));
-  const missed = db.items.filter((x) => x.type === 'reminder' && !x.done && x.at < now);
+  const missed = lateOnes(db.items, now);
   const older = missed.filter((x) => !sameDay(x.at, now)).sort((a, b) => a.at - b.at);
   const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
   const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
@@ -1003,7 +1123,7 @@ function Home({ db, now, day, setDay, go, options, ...rest }) {
         <IconBtn name="chevron-forward" label="Next week" onPress={() => setDay(addDays(day, 7).getTime())} />
       </View>
       <View style={s.week}>{[0, 1, 2, 3, 4, 5, 6].map((i) => {
-        const d = addDays(week, i), on = sameDay(d, day), has = db.items.some((x) => !x.done && onDay(x, d));
+        const d = addDays(week, i), on = sameDay(d, day), has = span.some((x) => !x.done && onDay(x, d));
         const color = on ? C.onBlue : i > 4 ? C.violet : C.text;
         return (
           <Press key={i} box={{ flex: 1 }} accessibilityState={{ selected: on }} accessibilityLabel={dayLabel(d)} onPress={() => { buzz(); setDay(d.getTime()); }}
@@ -1025,6 +1145,7 @@ function Home({ db, now, day, setDay, go, options, ...rest }) {
 function Calendar({ db, now, day, setDay, ...rest }) {
   const d = new Date(day), first = new Date(d.getFullYear(), d.getMonth(), 1), from = monday(first);
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0), weeks = Math.round((monday(last) - from) / (7 * 24 * 60 * MIN)) + 1;
+  const span = useMemo(() => expand(db.items, from, addDays(from, weeks * 7)), [db.items, from.getTime(), weeks]);
   const move = (n) => { const max = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); setDay(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), max)).getTime()); };
   return (
     <>
@@ -1036,7 +1157,7 @@ function Calendar({ db, now, day, setDay, ...rest }) {
         <View style={{ flexDirection: 'row' }}>{[1, 2, 3, 4, 5, 6, 0].map((i) => <Text key={i} style={s.mw}>{DAY_NAMES[i]}</Text>)}</View>
         {Array.from({ length: weeks }, (_, w) => (
           <View key={w} style={{ flexDirection: 'row' }}>{[0, 1, 2, 3, 4, 5, 6].map((i) => {
-            const x = addDays(from, w * 7 + i), on = sameDay(x, day), list = db.items.filter((y) => onDay(y, x)).slice(0, 3);
+            const x = addDays(from, w * 7 + i), on = sameDay(x, day), list = span.filter((y) => onDay(y, x)).slice(0, 3);
             return (
               <Pressable key={i} accessibilityRole="button" accessibilityLabel={x.getDate() + ' ' + MONTHS[x.getMonth()]} accessibilityState={{ selected: on }}
                 onPress={() => { buzz(); setDay(x.getTime()); }} style={[s.md, x.getMonth() !== d.getMonth() && { opacity: 0.35 }]}>
@@ -1085,7 +1206,8 @@ function Focus({ db, now, start, change, end }) {
     </>
   );
   if (!f) {
-    const list = db.items.filter((x) => !x.done && (x.type === 'reminder' ? x.at < addDays(now, 1).getTime() : onDay(x, now) && x.end > now)).sort((a, b) => a.at - b.at);
+    const late = lateOnes(db.items, now);
+    const list = late.concat(onDate(db.items, now).filter((x) => !x.done && !late.some((y) => y.id === x.id) && (x.type === 'reminder' || x.end > now))).sort((a, b) => a.at - b.at);
     const log = db.log.day === new Date(now).toDateString() ? db.log : null;
     const go = () => { if (own.trim()) { start({ title: own.trim() }); setOwn(''); } };
     return (
@@ -1185,6 +1307,27 @@ function Main() {
     const a = AccessibilityInfo.addEventListener('reduceMotionChanged', (on) => { still = on; });
     return () => a.remove();
   }, []);
+  // Done and "In 15 min" pressed on a notification, also when that press is what started the app
+  const ready = !!db, answered = useRef('');
+  useEffect(() => {
+    if (!NATIVE || !ready) return undefined;
+    const answer = (r) => {
+      if (!r) return;
+      const req = r.notification.request, id = (req.content.data || {}).item, stamp = r.actionIdentifier + req.identifier + r.notification.date;
+      if (!id || answered.current === stamp) return;
+      answered.current = stamp;
+      Notifications.clearLastNotificationResponseAsync().catch(() => {});
+      setDb((d) => {
+        if (isDone(d.items, id)) return d;
+        if (r.actionIdentifier === 'done') return { ...d, xp: d.xp + XP.reminder, items: setDone(d.items, id, true) };
+        return r.actionIdentifier === 'snooze' ? { ...d, items: moveTo(d.items, id, Date.now() + 15 * MIN) } : d;
+      });
+      setNow(Date.now());
+    };
+    const sub = Notifications.addNotificationResponseReceivedListener(answer);
+    Notifications.getLastNotificationResponseAsync().then(answer).catch(() => {});
+    return () => sub.remove();
+  }, [ready]);
   useEffect(() => { springTo(turn, menu ? 1 : 0).start(); }, [menu]);
   // turning the iPad changes the page width: stay on the same tab
   useEffect(() => { if (pager.current) { target.current = tab; pager.current.scrollTo({ x: place(tab) * width, animated: false }); } }, [width]);
@@ -1197,7 +1340,7 @@ function Main() {
   }, [db]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), focusOn && tab === 'focus' ? 1000 : 15000);
-    const a = AppState.addEventListener('change', (st) => { if (st === 'active') setNow(Date.now()); });
+    const a = AppState.addEventListener('change', (st) => { if (st === 'active') { setNow(Date.now()); setDb((d) => (d ? { ...d } : d)); } });
     return () => { clearInterval(t); a.remove(); };
   }, [focusOn, tab]);
   useEffect(() => {
@@ -1232,9 +1375,9 @@ function Main() {
     const other = !sameDay(day, Date.now()) && day > Date.now() && tab !== 'focus';
     return setSheet({ item: { type, at: other ? new Date(day).setHours(h.getHours(), h.getMinutes()) : hour } });
   }
-  async function saveItem(x) {
+  async function saveItem(x, all) {
     const item = x.id ? x : { ...x, id: newId() };
-    setDb((d) => ({ ...d, items: put(d.items, item) }));
+    setDb((d) => ({ ...d, items: x.key ? saveRepeat(d.items, sheet.item, x, all) : put(d.items, item) }));
     setDay(dayStart(item.at).getTime());
     if (tab !== 'calendar') go('home');
     if (item.allDay) return;
@@ -1242,22 +1385,37 @@ function Main() {
     if (ok) setDb((d) => ({ ...d }));
     else setToast({ text: 'Saved, but notifications are off, so it will not ring. Turn them on in Settings.' });
   }
+  function finish(id, done, pts) {
+    if (done && NATIVE) Notifications.dismissNotificationAsync(id).catch(() => {});
+    setDb((d) => (isDone(d.items, id) === done ? d : { ...d, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: setDone(d.items, id, done) }));
+  }
+  const putBack = (id) => { const old = db.items.find((y) => y.id === id.split('@')[0]); return () => { smooth(); setDb((d) => ({ ...d, items: put(d.items, old) })); }; };
+  function fix(x, how) {
+    const at = how && how(), undo = putBack(x.id);
+    smooth();
+    if (NATIVE) Notifications.dismissNotificationAsync(x.id).catch(() => {});
+    setNow(Date.now());
+    setDb((d) => ({ ...d, items: how ? moveTo(d.items, x.id, at) : skipDay(d.items, x.id) }));
+    setToast({ text: how ? 'Moved to ' + dayLabel(at).toLowerCase() + ' ' + hm(at) : 'Skipped today', undo });
+  }
   function toggle(x) {
     const done = !x.done, pts = XP[x.type];
     if (done) { cheer(); setFly({ key: Date.now(), text: '+' + pts + ' XP' }); } else buzz();
     smooth();
     setNow(Date.now());
-    setDb((d) => {
-      const cur = d.items.find((y) => y.id === x.id);
-      if (!cur || !!cur.done === done) return d;
-      return { ...d, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: put(d.items, { ...cur, done }) };
-    });
+    finish(x.id, done, pts);
     setToast(done ? { text: 'Done, +' + pts + ' XP', undo: () => toggle({ ...x, done: true }) } : null);
   }
   function remove(kind, x) {
     setDb((d) => ({ ...d, [kind]: d[kind].filter((y) => y.id !== x.id) }));
     const old = db[kind].find((y) => y.id === x.id) || x;
     setToast({ text: 'Deleted', undo: () => { smooth(); setDb((d) => ({ ...d, [kind]: put(d[kind], old) })); } });
+  }
+  function removeItem(x, all) {
+    if (!x.key || all) return remove('items', { ...x, id: x.id.split('@')[0] });
+    const undo = putBack(x.id);
+    setDb((d) => ({ ...d, items: skipDay(d.items, x.id) }));
+    return setToast({ text: 'Deleted for ' + dayLabel(x.at), undo });
   }
   function startFocus(f) {
     const t = Date.now();
@@ -1275,7 +1433,7 @@ function Main() {
   function endFocus(done) {
     const f = db.focus;
     if (!f) return;
-    const t = Date.now(), min = Math.round(elapsed(f, t) / MIN), item = done && db.items.find((x) => x.id === f.item && !x.done);
+    const t = Date.now(), min = Math.round(elapsed(f, t) / MIN), item = done && f.item && !isDone(db.items, f.item) && db.items.find((x) => x.id === f.item.split('@')[0]);
     const pts = (min >= 1 ? Math.min(20, 5 + Math.floor(min / 5)) : 0) + (item ? XP[item.type] : 0);
     const today = new Date(t).toDateString();
     if (done) { cheer(); if (pts) setFly({ key: t, text: '+' + pts + ' XP' }); } else buzz();
@@ -1283,13 +1441,13 @@ function Main() {
     setNow(t);
     setDb((d) => ({
       ...d, focus: null, xp: d.xp + pts, log: { day: today, min: (d.log.day === today ? d.log.min : 0) + min },
-      items: item ? d.items.map((x) => (x.id === item.id ? { ...x, done: true } : x)) : d.items,
+      items: item ? setDone(d.items, f.item, true) : d.items,
     }));
     setToast({ text: done ? 'Nice work' + (pts ? ', +' + pts + ' XP' : '') : 'Stopped. Pick what is next.' });
   }
 
   const tabW = (width - 36) / TABS.length;
-  const list = { onToggle: toggle, onOpen: (x) => setSheet({ item: x }) };
+  const list = { onToggle: toggle, onFix: fix, onOpen: (x) => setSheet({ item: x }) };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
@@ -1333,7 +1491,7 @@ function Main() {
           <Ionicons name={i} size={23} color={tab === k ? C.blue : C.text} /><Text style={[s.tabT, tab === k && { color: C.blue }]}>{l}</Text>
         </Pressable>
       ))}</View>
-      {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={(x) => remove('items', x)} /> : null}
+      {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={removeItem} /> : null}
       {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(n) => remove('notes', n)} onSave={saveNote} /> : null}
       {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
       {sheet && sheet.options ? <OptionsSheet set={db.set} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); setToast({ text: 'Everything was erased.' }); }} /> : null}
@@ -1392,6 +1550,7 @@ const makeStyles = (C) => StyleSheet.create({
   sec: { color: C.dim, fontSize: 14, fontWeight: '600', marginTop: 14, marginBottom: 8 },
   themes: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 6 },
   theme: { borderRadius: 16, borderWidth: 3, borderColor: C.line, padding: 10, gap: 8 }, swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: 1 },
+  fixes: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
   sayTip: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 14 },
   sayMic: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center' },
   fly: { position: 'absolute', top: '42%', left: 0, right: 0, alignItems: 'center' }, flyT: { color: C.gold, fontSize: 30, fontWeight: '700' },
