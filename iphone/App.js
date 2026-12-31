@@ -4,6 +4,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
+import { requireOptionalNativeModule } from 'expo';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
@@ -967,7 +968,7 @@ function alarmsFor(db, now) {
   const wake = wakeRings(db, now), room = 60 - wake.length; // an iPhone keeps 64 at most, and waking up goes first
   const out = [];
   expand(db.items, now, addDays(now, 30)).forEach((x) => {
-    if (x.done || x.allDay) return;
+    if (x.done || x.allDay || x.cal) return; // the iPhone rings for its own events
     const at = x.type === 'event' ? x.at - db.set.lead * MIN : x.at;
     if (at > now) out.push({ id: x.id, at, kind: x.type, title: x.title, body: x.type === 'event' ? 'Starts at ' + hm(x.at) : x.type === 'routine' ? 'Next in your morning routine · ' + Math.round((x.end - x.at) / MIN) + ' min' : 'Reminder · ' + hm(x.at) });
   });
@@ -1574,6 +1575,64 @@ function WakeScreen({ db, now, look, pal, onUp, onSnooze }) {
   );
 }
 
+// ---------- the iPhone's own calendar: shown next to My day's items, read only, never copied into the saved data ----------
+// Spoken to directly because expo-calendar's own JavaScript refuses to run in Expo Go, although the native part is there.
+const phoneCalendar = () => requireOptionalNativeModule('ExpoCalendar');
+const allowedBy = (p) => !!p && (p.granted || p.status === 'granted');
+const isPhone = (id) => String(id).startsWith('cal:');
+async function readCalendar(ranges) {
+  const cal = phoneCalendar(), lists = await cal.getCalendarsAsync('event');
+  const calendars = lists.map((c) => ({ id: c.id, title: c.title || 'Calendar', color: c.color || '#8e8e93' })), by = {}, out = {};
+  calendars.forEach((c) => { by[c.id] = c; });
+  if (!calendars.length) return { calendars, events: [] };
+  const found = await Promise.all(ranges.map(([a, b]) => cal.getEventsAsync(new Date(a).toISOString(), new Date(b).toISOString(), calendars.map((c) => c.id))));
+  found.flat().forEach((e) => {
+    const at = new Date(e.startDate).getTime(), end = new Date(e.endDate).getTime(), c = by[e.calendarId];
+    if (!c || !(at > 0) || !(end >= at) || e.status === 'canceled') return;
+    const id = ('cal:' + e.id + ':' + at).replace(/@/g, '_');
+    // an all-day event ends one second before midnight there, at midnight here
+    out[id] = { id, type: 'event', title: (e.title || '').trim() || 'No title', at: e.allDay ? dayStart(at).getTime() : at, end: e.allDay ? addDays(Math.max(at, end - 1), 1).getTime() : end, allDay: !!e.allDay, place: (e.location || '').replace(/\s*\n\s*/g, ', '), cal: c };
+  });
+  return { calendars, events: Object.values(out) };
+}
+/** Phone events that should be on screen: from calendars that are on, and not already in My day under the same name and time. */
+function phoneItems(db, events) {
+  if (!db.set.cal || !events.length) return [];
+  const own = new Set(db.items.filter((x) => !x.repeat).map((x) => x.at + x.title.trim().toLowerCase()));
+  return events.filter((x) => !db.set.calOff.includes(x.cal.id) && !own.has(x.at + x.title.toLowerCase())).map((x) => (db.calDone[x.id] ? { ...x, done: true } : x));
+}
+function CalendarOptions({ set, phone, onAllow, onChange }) {
+  if (!phoneCalendar()) return <Text style={s.hint}>This version of Expo Go cannot read the iPhone’s calendar.</Text>;
+  return (
+    <>
+      <Row label="Show my iPhone calendar"><Switch accessibilityLabel="Show my iPhone calendar" value={set.cal} trackColor={{ true: C.green, false: C.track }} onValueChange={(on) => { if (on) onAllow(); else onChange({ cal: false }); }} /></Row>
+      {phone.problem ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{phone.problem}</Text> : null}
+      {phone.denied ? <View style={{ marginBottom: 10 }}><Btn label="Open iPhone Settings" onPress={() => Linking.openSettings().catch(() => {})} /></View> : null}
+      {set.cal ? phone.calendars.map((c) => {
+        const on = !set.calOff.includes(c.id);
+        return (
+          <View key={c.id} style={[s.row, { marginBottom: 2 }]}><View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: c.color, marginRight: 10 }} /><Text numberOfLines={1} style={[s.rowT, { flex: 1, fontSize: 16 }]}>{c.title}</Text>
+            <Switch accessibilityLabel={'Show ' + c.title} value={on} trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ calOff: on ? [...set.calOff, c.id] : set.calOff.filter((x) => x !== c.id) })} /></View>
+        );
+      }) : null}
+      <Text style={s.hint}>My day only looks at these events. It does not change them, save them or send them anywhere. A Google calendar shows up too if it is added in the iPhone’s Settings.</Text>
+    </>
+  );
+}
+function PhoneEventSheet({ x, onHide, onClose }) {
+  const lastDay = x.allDay ? addDays(x.end, -1) : new Date(x.end), long = !sameDay(x.at, lastDay);
+  return (
+    <Sheet title="From your iPhone" left="Close" onClose={onClose}>{(out) => <>
+      <Text style={s.big}>{x.title}</Text>
+      <Text style={[s.body, { marginBottom: 4 }]}>{x.allDay ? dayLabel(x.at) + (long ? ' to ' + dayLabel(lastDay) : '') + ', all day' : dayLabel(x.at) + ' ' + hm(x.at) + ' to ' + (long ? dayLabel(x.end) + ' ' : '') + hm(x.end)}</Text>
+      {x.place ? <Text style={[s.body, { marginBottom: 4 }]}>{x.place}</Text> : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, marginBottom: 16 }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: x.cal.color }} /><Text style={s.dim}>{x.cal.title}</Text></View>
+      <Btn label="Change it in Calendar" kind="blue" onPress={() => out(() => Linking.openURL('calshow:' + Math.round(x.at / 1000 - 978307200)).catch(() => {}))} />
+      <View style={{ marginTop: 8 }}><Btn label={'Hide “' + x.cal.title + '”'} onPress={() => out(() => onHide(x.cal))} /></View>
+    </>}</Sheet>
+  );
+}
+
 // ---------- options ----------
 function Row({ label, children }) { return <View style={s.row}><Text style={[s.rowT, { flex: 1 }]}>{label}</Text>{children}</View>; }
 const levelOf = (xp) => Math.floor(xp / PER_LEVEL) + 1;
@@ -1610,7 +1669,7 @@ function WardrobeSheet({ set, xp, mood, now, onChange, onClose }) {
   );
 }
 const LEADS = [[0, 'At the time'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [60, '1 h']];
-function OptionsSheet({ set, onChange, onClose, onErase }) {
+function OptionsSheet({ set, phone, onCalendar, onChange, onClose, onErase }) {
   const [allowed, setAllowed] = useState(null);
   const [msg, setMsg] = useState('');
   const look = () => { if (NATIVE) Notifications.getPermissionsAsync().then((p) => setAllowed(p.granted)).catch(() => {}); };
@@ -1653,6 +1712,8 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       {daily('wrap', 'Evening wrap-up')}
       <Btn label="Send a test" onPress={test} />
       {msg ? <Text style={[s.hint, { marginTop: 10, marginBottom: 0 }]}>{msg}</Text> : null}
+      <Text style={s.sec}>iPhone calendar</Text>
+      <CalendarOptions set={set} phone={phone} onAllow={onCalendar} onChange={onChange} />
       <Text style={s.sec}>Touch</Text>
       <Row label="Unlock all skins and hats"><Switch accessibilityLabel="Unlock all skins and hats" value={set.all} trackColor={{ true: C.green, false: C.track }} onValueChange={(all) => onChange({ all })} /></Row>
       <Row label="Moving background"><Switch accessibilityLabel="Moving background" value={set.alive} trackColor={{ true: C.green, false: C.track }} onValueChange={(alive) => onChange({ alive })} /></Row>
@@ -1675,7 +1736,7 @@ function ItemCard({ x, now, onToggle, onOpen, onFix }) {
   return (
     <View style={s.line}>
       <Text style={s.time}>{x.allDay ? 'All day' : hm(x.at)}</Text>
-      <Press accessibilityLabel={'Edit ' + x.title} onPress={() => onOpen(x)} box={{ flex: 1 }}
+      <Press accessibilityLabel={'Edit ' + x.title} onPress={() => onOpen(x)} box={{ flex: 1 }} accessibilityHint={x.cal ? 'From your iPhone calendar' : undefined}
         style={[s.card, s.item, late && { borderColor: C.orange, borderWidth: 2 }, live && { borderColor: C.blue, borderWidth: 2 }, (x.done || over) && { opacity: 0.5 }]}>
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!x.done }} accessibilityLabel={(x.done ? 'Undo ' : 'Finish ') + x.title} hitSlop={10} onPress={() => onToggle(x)}
         >
@@ -1685,6 +1746,7 @@ function ItemCard({ x, now, onToggle, onOpen, onFix }) {
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={[s.itemT, x.done && { textDecorationLine: 'line-through' }]}>{x.title}</Text>
+          {x.cal ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: x.cal.color }} /><Text numberOfLines={1} style={[s.dim, { flex: 1 }]}>{x.cal.title}</Text></View> : null}
           {sub || x.repeat ? <Text style={[s.dim, live && { color: C.blue }]}>{x.repeat ? <Ionicons name="repeat" size={13} color={live ? C.blue : C.dim} /> : null}{x.repeat ? ' ' : ''}{sub}</Text> : null}
           {late ? <View style={s.fixes}>{fixes(x, now).map(([l, how]) => <Chip key={l} label={l} onPress={() => onFix(x, how)} />)}</View> : null}
         </View>
@@ -1714,7 +1776,7 @@ function moodOf(db, now) {
   const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type !== 'event' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
   return lateOnes(db.items, now).length ? 'worried' : done && !open ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
 }
-function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, ...rest }) {
+function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, ...rest }) {
   const hrs = new Date(now).getHours(), bed = db.routine.length && hrs >= 4 && hrs < 12 && !(db.up.at && sameDay(db.up.at, now)) && (db.alarms.length || db.up.at), alarm = nextAlarms(db, now)[0];
   const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
   const open = today.filter((x) => !x.done && (x.type !== 'event' || x.end > now));
@@ -1768,9 +1830,11 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, ...rest })
     </>
   );
 }
-function Calendar({ db, now, day, setDay, onUp, onWake, ...rest }) {
+const canShowPhone = () => !!phoneCalendar();
+function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, ...rest }) {
   const d = new Date(day), first = new Date(d.getFullYear(), d.getMonth(), 1), from = monday(first);
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0), weeks = Math.round((monday(last) - from) / (7 * 24 * 60 * MIN)) + 1;
+  const offer = !db.set.cal && canShowPhone();
   const span = useMemo(() => expand(db.items, from, addDays(from, weeks * 7)), [db.items, from.getTime(), weeks]);
   const move = (n) => { const max = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); setDay(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), max)).getTime()); };
   return (
@@ -1788,12 +1852,16 @@ function Calendar({ db, now, day, setDay, onUp, onWake, ...rest }) {
               <Pressable key={i} accessibilityRole="button" accessibilityLabel={x.getDate() + ' ' + MONTHS[x.getMonth()]} accessibilityState={{ selected: on }}
                 onPress={() => { buzz(); setDay(x.getTime()); }} style={[s.md, x.getMonth() !== d.getMonth() && { opacity: 0.35 }]}>
                 <View style={[s.mdN, on && { backgroundColor: C.blue }]}><Text style={[s.mdT, on && { color: C.onBlue }, !on && sameDay(x, now) && { color: C.blue, fontWeight: '700' }]}>{x.getDate()}</Text></View>
-                <View style={s.dots}>{list.map((y) => <View key={y.id} style={[s.dot, { marginTop: 0, backgroundColor: y.type === 'event' ? C.blue : C.orange }]} />)}</View>
+                <View style={s.dots}>{list.map((y) => <View key={y.id} style={[s.dot, { marginTop: 0, backgroundColor: y.cal ? y.cal.color : y.type === 'event' ? C.blue : C.orange }]} />)}</View>
               </Pressable>
             );
           })}</View>
         ))}
       </View>
+      {offer ? (
+        <Press accessibilityLabel="Show my iPhone calendar" onPress={onCalendar} style={[s.card, s.item, { marginBottom: 14 }]}><Ionicons name="calendar-outline" size={22} color={C.gold} />
+          <View style={{ flex: 1 }}><Text style={s.itemT}>Show my iPhone calendar</Text><Text style={s.dim}>See its events here too, Google ones included</Text></View><Ionicons name="chevron-forward" size={18} color={C.dim} /></Press>
+      ) : null}
       <Text style={s.h2}>{dayLabel(day)}</Text>
       <DayList db={db} day={day} now={now} {...rest} />
     </>
@@ -1897,8 +1965,8 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, device: '', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
-const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9,
+const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, device: '', cal: false, calOff: [], lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
+const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {},
   routine: [['Drink a glass of water', 2], ['Wash up and brush teeth', 10], ['Get dressed', 10], ['Have breakfast', 15]].map(([title, min], i) => ({ id: 'r' + i, title, min })) };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -1916,6 +1984,9 @@ function Main() {
   const [act, setAct] = useState(null);
   const seen = useRef(null);
   const saving = useRef(Promise.resolve());
+  const [phoneCal, setPhoneCal] = useState({ events: [], calendars: [], problem: '', denied: false });
+  const [calLook, setCalLook] = useState(0); // counts up when the calendar should be read again
+  const reading = useRef(0);
   const focusOn = !!(db && db.focus);
   const { width } = useWindowDimensions(), phone = useColorScheme();
   const pager = useRef(null), x = useRef(new Animated.Value(0)).current, target = useRef(null), turn = useRef(new Animated.Value(0)).current;
@@ -1937,6 +2008,19 @@ function Main() {
     return () => a.remove();
   }, []);
   // Done and "In 15 min" pressed on a notification, also when that press is what started the app
+  const calOn = !!(db && db.set.cal), month = new Date(new Date(day).getFullYear(), new Date(day).getMonth(), 1).getTime();
+  useEffect(() => {
+    if (!calOn) { reading.current += 1; setPhoneCal((p) => ({ ...p, events: [], calendars: [] })); return; }
+    const turn1 = ++reading.current, t = Date.now(), cal = phoneCalendar();
+    if (!cal) return;
+    (async () => {
+      const ok = allowedBy(await cal.getCalendarPermissionsAsync());
+      const got = ok ? await readCalendar([[addDays(month, -7), addDays(month, 45)], [addDays(t, -7), addDays(t, 35)]]) : { events: [], calendars: [] };
+      if (turn1 === reading.current) setPhoneCal({ ...got, denied: !ok, problem: ok ? '' : 'My day may not read your calendar. Allow Calendars for Expo Go in the iPhone’s Settings.' });
+    })().catch(() => { if (turn1 === reading.current) setPhoneCal((p) => ({ ...p, denied: false, problem: 'Your iPhone calendar could not be read this time.' })); });
+  }, [calOn, month, calLook]);
+  // everything on screen comes from `all`; only `db` is saved
+  const all = useMemo(() => (db ? { ...db, items: [...db.items, ...phoneItems(db, phoneCal.events)] } : null), [db, phoneCal.events]);
   const ready = !!db, answered = useRef(''), acts = useRef({});
   useEffect(() => {
     if (!NATIVE || !ready) return undefined;
@@ -1967,12 +2051,15 @@ function Main() {
     if (!db) return undefined;
     const text = JSON.stringify(db);
     saving.current = saving.current.then(() => AsyncStorage.setItem(KEY, text)).catch(() => setToast({ text: 'Could not save on this phone' }));
-    const t = setTimeout(() => syncAlarms(db), 400);
-    return () => clearTimeout(t);
   }, [db]);
   useEffect(() => {
+    if (!all) return undefined;
+    const t = setTimeout(() => syncAlarms(all), 400);
+    return () => clearTimeout(t);
+  }, [all]);
+  useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), focusOn && tab === 'focus' ? 1000 : 10000);
-    const a = AppState.addEventListener('change', (st) => { if (st === 'active') { setNow(Date.now()); setDb((d) => (d ? { ...d } : d)); } });
+    const a = AppState.addEventListener('change', (st) => { if (st === 'active') { setNow(Date.now()); setDb((d) => (d ? { ...d } : d)); setCalLook((n) => n + 1); } });
     return () => { clearInterval(t); a.remove(); };
   }, [focusOn, tab]);
   useEffect(() => {
@@ -2034,6 +2121,14 @@ function Main() {
   };
   /** Makes the panda do something, and say something if there is `text`. */
   const react = (name, text = '') => setAct({ name, text, key: Date.now() });
+  async function showCalendar() {
+    const cal = phoneCalendar();
+    buzz();
+    if (!cal) return;
+    const ok = allowedBy(await cal.requestCalendarPermissionsAsync().catch(() => null));
+    if (ok) { setPhoneCal((p) => ({ ...p, problem: '', denied: false })); setCalLook((n) => n + 1); setOption({ cal: true }); if (!sheet) react('nod', 'Now I can see your calendar.'); }
+    else { setPhoneCal((p) => ({ ...p, denied: true, problem: 'My day may not read your calendar. Allow Calendars for Expo Go in the iPhone’s Settings.' })); if (!sheet) setSheet({ options: true }); }
+  }
   const wardrobe = () => { buzz(); setMenu(false); setSheet({ wardrobe: true }); };
   const options = () => { buzz(); setSheet({ options: true }); };
   const setOption = (p) => setDb((d) => ({ ...d, set: { ...d.set, ...p } }));
@@ -2069,6 +2164,15 @@ function Main() {
   }
   function finish(id, done, pts) {
     if (done && NATIVE) Notifications.dismissNotificationAsync(id).catch(() => {});
+    if (isPhone(id)) {
+      setDb((d) => {
+        if (!!d.calDone[id] === done) return d;
+        const old = Date.now() - 60 * 24 * 60 * MIN, calDone = Object.fromEntries(Object.entries(d.calDone).filter(([k, t]) => k !== id && t > old));
+        if (done) calDone[id] = Date.now();
+        return { ...d, xp: Math.max(0, d.xp + (done ? pts : -pts)), calDone };
+      });
+      return;
+    }
     setDb((d) => (isDone(d.items, id) === done ? d : { ...d, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: setDone(d.items, id, done) }));
   }
   const putBack = (id) => { const old = db.items.find((y) => y.id === id.split('@')[0]); return () => { smooth(); setDb((d) => ({ ...d, items: put(d.items, old) })); }; };
@@ -2084,7 +2188,7 @@ function Main() {
   function toggle(x) {
     const done = !x.done, pts = XP[x.type];
     if (done) { cheer(); setFly({ key: Date.now(), text: '+' + pts + ' XP' }); } else buzz();
-    const left = onDate(db.items, Date.now()).filter((y) => !y.done && y.id !== x.id).length;
+    const left = onDate(all.items, Date.now()).filter((y) => !y.done && y.id !== x.id).length;
     react(!done ? 'shake' : left ? 'hop' : 'party', !done ? '' : left ? 'Yes! ' + left + ' to go.' : 'All done for today! I am so proud.');
     smooth();
     setNow(Date.now());
@@ -2121,8 +2225,8 @@ function Main() {
   function endFocus(done) {
     const f = db.focus;
     if (!f) return;
-    const t = Date.now(), min = Math.round(elapsed(f, t) / MIN), item = done && f.item && !isDone(db.items, f.item) && db.items.find((x) => x.id === f.item.split('@')[0]);
-    const pts = (min >= 1 ? Math.min(20, 5 + Math.floor(min / 5)) : 0) + (item ? XP[item.type] : 0);
+    const t = Date.now(), min = Math.round(elapsed(f, t) / MIN), fromPhone = done && f.item && isPhone(f.item) && !db.calDone[f.item], item = done && f.item && !isPhone(f.item) && !isDone(db.items, f.item) && db.items.find((x) => x.id === f.item.split('@')[0]);
+    const pts = (min >= 1 ? Math.min(20, 5 + Math.floor(min / 5)) : 0) + (item ? XP[item.type] : fromPhone ? XP.event : 0);
     const today = new Date(t).toDateString();
     if (done) { cheer(); if (pts) setFly({ key: t, text: '+' + pts + ' XP' }); } else buzz();
     react(done ? 'party' : 'nod');
@@ -2130,15 +2234,15 @@ function Main() {
     setNow(t);
     setDb((d) => ({
       ...d, focus: null, xp: d.xp + pts, log: { day: today, min: (d.log.day === today ? d.log.min : 0) + min },
-      items: item ? setDone(d.items, f.item, true) : d.items,
+      items: item ? setDone(d.items, f.item, true) : d.items, calDone: fromPhone ? { ...d.calDone, [f.item]: t } : d.calDone,
     }));
     setToast({ text: done ? 'Nice work' + (pts ? ', +' + pts + ' XP' : '') : 'Stopped. Pick what is next.' });
   }
 
   const tabW = (width - 36) / TABS.length;
-  const pal = { mood: moodOf(db, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
+  const pal = { mood: moodOf(all, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
   const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
-  const list = { onToggle: toggle, onFix: fix, onOpen: (x) => setSheet(x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
+  const list = { onToggle: toggle, onFix: fix, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
@@ -2150,9 +2254,9 @@ function Main() {
           <View key={k} style={{ width }} accessibilityElementsHidden={tab !== k} aria-hidden={tab !== k}>
             <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets directionalLockEnabled showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
-              {k === 'home' ? <Home db={db} now={now} day={day} setDay={setDay} go={go} options={options} pal={{ ...pal, act: tab === 'home' ? act : null, text: tab === 'home' && act ? act.text : '', awake: tab === 'home' }} {...list} /> : null}
-              {k === 'calendar' ? <Calendar db={db} now={now} day={day} setDay={setDay} {...list} /> : null}
-              {k === 'focus' ? <Focus db={db} now={now} start={startFocus} change={changeFocus} end={endFocus} /> : null}
+              {k === 'home' ? <Home db={all} now={now} day={day} setDay={setDay} go={go} options={options} pal={{ ...pal, act: tab === 'home' ? act : null, text: tab === 'home' && act ? act.text : '', awake: tab === 'home' }} {...list} /> : null}
+              {k === 'calendar' ? <Calendar db={all} now={now} day={day} setDay={setDay} {...list} /> : null}
+              {k === 'focus' ? <Focus db={all} now={now} start={startFocus} change={changeFocus} end={endFocus} /> : null}
               {k === 'notes' ? <Notes db={db} open={(n) => setSheet({ note: n })} /> : null}
             </ScrollView>
           </View>
@@ -2186,11 +2290,12 @@ function Main() {
       {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={removeItem} /> : null}
       {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(n) => remove('notes', n)} onSave={saveNote} /> : null}
       {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
-      {alarmNow ? <WakeScreen db={db} now={now} look={theme} pal={pal} onUp={iAmUp} onSnooze={nap} /> : null}
+      {alarmNow ? <WakeScreen db={all} now={now} look={theme} pal={pal} onUp={iAmUp} onSnooze={nap} /> : null}
       {sheet && sheet.wake ? <WakeSheet db={db} now={now} onChange={putDb} onClose={() => setSheet(null)} onTest={() => { const t = Date.now(); setDb((d) => ({ ...d, snooze: { at: t + MIN, set: t, test: true } })); setToast({ text: 'Rings at ' + hm(t + MIN) + '. Lock your iPhone to try it.' }); }} /> : null}
-      {sheet && sheet.photo ? <PhotoSheet set={db.set} items={db.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
+      {sheet && sheet.event ? <PhoneEventSheet x={sheet.event} onClose={() => setSheet(null)} onHide={(c) => { setOption({ calOff: [...db.set.calOff, c.id] }); setToast({ text: '“' + c.title + '” is hidden', undo: () => setDb((d) => ({ ...d, set: { ...d.set, calOff: d.set.calOff.filter((k) => k !== c.id) } })) }); }} /> : null}
+      {sheet && sheet.photo ? <PhotoSheet set={db.set} items={all.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
       {sheet && sheet.wardrobe ? <WardrobeSheet set={db.set} xp={db.xp} mood={pal.mood} now={now} onChange={setOption} onClose={() => setSheet(null)} /> : null}
-      {sheet && sheet.options ? <OptionsSheet set={db.set} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); setToast({ text: 'Everything was erased.' }); }} /> : null}
+      {sheet && sheet.options ? <OptionsSheet set={db.set} phone={phoneCal} onCalendar={showCalendar} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); setToast({ text: 'Everything was erased.' }); }} /> : null}
     </View>
   );
 }
