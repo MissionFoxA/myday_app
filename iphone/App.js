@@ -718,21 +718,37 @@ function panda(expr) {
       mouth + extra + '</svg>';
   }
 const K = '#2b2830';
+// Hats you unlock: [name, level, drawing]. The four in WEAR come and go by themselves.
 const HATS = {
+  sprout: ['Sprout', 1, '<path d="M50 18 Q49 8 51 -2" stroke="#5c8f52" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M51 -1 C40 -14 26 -12 22 -7 C28 4 42 6 51 -1Z" fill="#8dc277"/><path d="M51 -1 C58 -17 74 -18 80 -13 C76 0 62 5 51 -1Z" fill="#6fae5e"/><path d="M27 -6 Q40 -4 50 -1 M75 -11 Q62 -6 52 -1" stroke="#4f8250" stroke-width="1.2" fill="none"/>'],
+  beanie: ['Beanie', 2, '<path d="M17 28 C15 -12 85 -12 83 28 Q50 14 17 28Z" fill="#d9692b"/><path d="M32 -1 Q28 10 28 22 M50 -5 V18 M68 -1 Q72 10 72 22" stroke="#b8501a" stroke-width="2.4" fill="none"/><path d="M13 27 Q50 9 87 27 L85 36 Q50 19 15 36Z" fill="#f2dcae" stroke="#f2dcae" stroke-width="4" stroke-linejoin="round"/><path d="M25 24 l-1 7 M37 20 l-.5 7 M50 18.5 v7 M63 20 l.5 7 M75 24 l1 7" stroke="#d3b67c" stroke-width="2"/><circle cx="50" cy="-10" r="9" fill="#f2dcae"/><path d="M45 -13 l3 3 M54 -15 l-2 4 M50 -6 l1 3" stroke="#d3b67c" stroke-width="1.6" stroke-linecap="round"/>'],
+  flowers: ['Flower crown', 3, '<path d="M15 30 Q50 6 85 30" stroke="#5c8f52" stroke-width="4" fill="none"/><path d="M26 22 q-9 -4 -13 2 q7 5 13 -2z M41 15 q-2 -10 -9 -9 q0 8 9 9z M61 15 q3 -10 10 -8 q-1 8 -10 8z M76 23 q9 -5 13 1 q-7 6 -13 -1z" fill="#7fb36c"/><ellipse cx="20" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(0 20 27)"/><ellipse cx="20" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(72 20 27)"/><ellipse cx="20" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(144 20 27)"/><ellipse cx="20" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(216 20 27)"/><ellipse cx="20" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(288 20 27)"/><circle cx="20" cy="27" r="3.04" fill="#f4b83f"/><ellipse cx="34" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(0 34 17)"/><ellipse cx="34" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(72 34 17)"/><ellipse cx="34" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(144 34 17)"/><ellipse cx="34" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(216 34 17)"/><ellipse cx="34" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(288 34 17)"/><circle cx="34" cy="17" r="3.04" fill="#f4b83f"/><ellipse cx="50" cy="4.125" rx="5.25" ry="7.140000000000001" fill="#f0825a" transform="rotate(0 50 12)"/><ellipse cx="50" cy="4.125" rx="5.25" ry="7.140000000000001" fill="#f0825a" transform="rotate(72 50 12)"/><ellipse cx="50" cy="4.125" rx="5.25" ry="7.140000000000001" fill="#f0825a" transform="rotate(144 50 12)"/><ellipse cx="50" cy="4.125" rx="5.25" ry="7.140000000000001" fill="#f0825a" transform="rotate(216 50 12)"/><ellipse cx="50" cy="4.125" rx="5.25" ry="7.140000000000001" fill="#f0825a" transform="rotate(288 50 12)"/><circle cx="50" cy="12" r="3.99" fill="#f4b83f"/><ellipse cx="66" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(0 66 17)"/><ellipse cx="66" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(72 66 17)"/><ellipse cx="66" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(144 66 17)"/><ellipse cx="66" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(216 66 17)"/><ellipse cx="66" cy="11" rx="4" ry="5.44" fill="#ffffff" transform="rotate(288 66 17)"/><circle cx="66" cy="17" r="3.04" fill="#f4b83f"/><ellipse cx="80" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(0 80 27)"/><ellipse cx="80" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(72 80 27)"/><ellipse cx="80" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(144 80 27)"/><ellipse cx="80" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(216 80 27)"/><ellipse cx="80" cy="21" rx="4" ry="5.44" fill="#ff9cb5" transform="rotate(288 80 27)"/><circle cx="80" cy="27" r="3.04" fill="#f4b83f"/>'],
+  straw: ['Straw hat', 4, '<path d="M50 -20 L104 28 Q50 44 -4 28Z" fill="#dfb768"/><path d="M50 -20 L104 28 Q78 36 50 37Z" fill="#cda04f"/><path d="M50 -20 L14 32 M50 -20 L32 35 M50 -20 V37 M50 -20 L68 35 M50 -20 L86 32 M30 -2 Q50 6 70 -2 M14 12 Q50 24 86 12" stroke="#a97f35" stroke-width="1.3" fill="none"/><path d="M-4 28 Q50 44 104 28" stroke="#8f6a29" stroke-width="3" fill="none" stroke-linecap="round"/>'],
+  ninja: ['Ninja', 5, '<path d="M88 34 q14 -6 20 4 q-9 0 -11 4 q8 2 9 10 q-14 -2 -19 -13z" fill="#a52f28"/><path d="M12 36 Q50 16 88 36 L90 46 Q50 27 10 46Z" fill="#cf3f36"/><rect x="33" y="22" width="34" height="14" rx="3" fill="#c9ced8"/><rect x="33" y="22" width="34" height="5" rx="2.5" fill="#e8ebf1"/><path d="M50 24.5 C46 29 47 33 50 34 C53 33 54 29 50 24.5Z" fill="#5c8f52"/><circle cx="37" cy="29" r="1.3" fill="#7b8291"/><circle cx="63" cy="29" r="1.3" fill="#7b8291"/>'],
+  chef: ['Chef', 6, '<path d="M26 22 L22 2 C8 0 10 -20 26 -18 C30 -32 48 -32 52 -24 C60 -34 78 -28 77 -17 C92 -18 94 1 79 3 L75 22 Q50 13 26 22Z" fill="#ffffff"/><path d="M36 0 L38 13 M50 -2 V12 M64 0 L62 13" stroke="#d5d8e2" stroke-width="2" stroke-linecap="round"/><path d="M25 14 Q50 5 76 14 L74 27 Q50 17 27 27Z" fill="#e4e7ef"/>'],
+  frog: ['Frog', 7, '<path d="M9 42 C4 -2 96 -2 91 42 Q74 24 50 24 Q26 24 9 42Z" fill="#7fb86a"/><circle cx="28" cy="2" r="12" fill="#7fb86a"/><circle cx="72" cy="2" r="12" fill="#7fb86a"/><circle cx="28" cy="1" r="7.5" fill="#fff"/><circle cx="72" cy="1" r="7.5" fill="#fff"/><circle cx="29.5" cy="1.5" r="4" fill="#1f2b1c"/><circle cx="70.5" cy="1.5" r="4" fill="#1f2b1c"/><path d="M38 14 Q50 21 62 14" stroke="#4d8341" stroke-width="2.4" fill="none" stroke-linecap="round"/><circle cx="27" cy="16" r="3" fill="#ff9cb5" opacity=".8"/><circle cx="73" cy="16" r="3" fill="#ff9cb5" opacity=".8"/>'],
+  graduate: ['Graduate', 9, '<path d="M24 12 V27 Q50 14 76 27 V12Z" fill="#1c2850"/><path d="M50 -16 L100 4 L50 24 L0 4Z" fill="#2c3b70"/><path d="M0 4 L50 24 L100 4 V8 L50 28 L0 8Z" fill="#16203f"/><path d="M50 4 L88 11 V32" stroke="#f4b83f" stroke-width="2.6" fill="none" stroke-linejoin="round"/><path d="M84 31 h8 l2 14 h-12z" fill="#f4b83f"/><circle cx="50" cy="4" r="3" fill="#f4b83f"/>'],
+  cowboy: ['Cowboy', 11, '<path d="M-8 12 Q4 30 26 24 Q50 16 74 24 Q96 30 108 12 Q104 38 76 36 Q50 26 24 36 Q-4 38 -8 12Z" fill="#8d5a32"/><path d="M25 26 C22 4 27 -18 38 -17 Q45 -17 50 -9 Q55 -17 62 -17 C73 -18 78 4 75 26 Q50 15 25 26Z" fill="#a86e40"/><path d="M24.5 17 Q50 6 75.5 17 L75 26 Q50 15 25 26Z" fill="#5a3418"/><path d="M50 7 l1.9 4 4.3 .5 -3.2 3 .9 4.3 -3.9 -2.2 -3.9 2.2 .9 -4.3 -3.2 -3 4.3 -.5z" fill="#f4b83f"/>'],
+  pirate: ['Pirate', 13, '<path d="M2 28 Q4 4 28 2 Q34 -16 50 -20 Q66 -16 72 2 Q96 4 98 28 Q50 8 2 28Z" fill="#26232c"/><path d="M2 28 Q50 8 98 28" stroke="#f2dcae" stroke-width="3.4" fill="none" stroke-linecap="round"/><path d="M40 8 L60 -4 M40 -4 L60 8" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/><circle cx="50" cy="-2" r="7.5" fill="#fff"/><circle cx="45" cy="-8" r="3" fill="#fff"/><circle cx="55" cy="-8" r="3" fill="#fff"/><circle cx="47.2" cy="-2" r="1.9" fill="#26232c"/><circle cx="52.8" cy="-2" r="1.9" fill="#26232c"/>'],
+  wizard: ['Wizard', 15, '<path d="M24 24 C32 4 36 -18 60 -36 Q72 -34 78 -22 Q68 -24 64 -18 C66 -4 72 12 77 24 Q50 14 24 24Z" fill="#2f5b8a"/><path d="M2 32 Q50 2 98 32 Q50 22 2 32Z" fill="#234669" stroke="#234669" stroke-width="4" stroke-linejoin="round"/><path d="M29 14 Q50 5 72 13 L75 21 Q50 11 26 21Z" fill="#f4b83f"/><path d="M50 -14 l1.6 3.6 3.9 .4 -2.9 2.6 .8 3.9 -3.4 -2 -3.4 2 .8 -3.9 -2.9 -2.6 3.9 -.4z" fill="#f2dcae"/><circle cx="60" cy="0" r="1.7" fill="#f2dcae"/><circle cx="42" cy="0" r="1.5" fill="#f2dcae"/><circle cx="60" cy="-22" r="1.5" fill="#f2dcae"/>'],
+  crown: ['Crown', 18, '<path d="M22 24 L15 -8 L33 6 L50 -18 L67 6 L85 -8 L78 24 Q50 13 22 24Z" fill="#f4b83f"/><path d="M50 -18 L67 6 L85 -8 L78 24 Q64 18 50 18Z" fill="#e2a02a"/><path d="M22 17 Q50 6 78 17 L77 26 Q50 15 23 26Z" fill="#c98516"/><circle cx="15" cy="-9" r="4" fill="#cf3f36"/><circle cx="50" cy="-19" r="5" fill="#cf3f36"/><circle cx="85" cy="-9" r="4" fill="#cf3f36"/><circle cx="50" cy="15.5" r="3" fill="#fff"/><circle cx="35" cy="17.5" r="2.3" fill="#8fd0c0"/><circle cx="65" cy="17.5" r="2.3" fill="#8fd0c0"/>'],
+};
+const WEAR = {
   phones: '<path d="M13 52 C10 4 90 4 87 52" fill="none" stroke="#e0703f" stroke-width="6" stroke-linecap="round"/><rect x="4" y="44" width="14" height="25" rx="7" fill="#e0703f"/><rect x="82" y="44" width="14" height="25" rx="7" fill="#e0703f"/><rect x="7" y="49" width="4" height="13" rx="2" fill="#f3a57f"/><rect x="85" y="49" width="4" height="13" rx="2" fill="#f3a57f"/>',
   cap: '<path d="M22 24 C30 -8 66 -14 88 12 C92 17 93 24 91 31 C84 20 78 17 74 25 Z" fill="#6f86c9"/><path d="M20 25 Q48 8 77 24" fill="none" stroke="#f6f1e4" stroke-width="8" stroke-linecap="round"/><circle cx="91" cy="34" r="6" fill="#f6f1e4"/><circle cx="52" cy="3" r="2.6" fill="#f2dcae"/><circle cx="68" cy="9" r="2" fill="#f2dcae"/>',
-  party: '<path d="M34 20 L52 -26 L68 19 Q51 27 34 20Z" fill="#e0703f"/><path d="M40.500 4 Q50 9 60 -2 L63 7 Q50 18 37 12Z" fill="#f2dcae"/><circle cx="52" cy="-25" r="6" fill="#f4c542"/><circle cx="52" cy="-9" r="2.4" fill="#ffffff"/>',
+  party: '<path d="M34 20 L52 -26 L68 19 Q51 27 34 20Z" fill="#e0703f"/><path d="M40.5 4 Q50 9 60 -2 L63 7 Q50 18 37 12Z" fill="#f2dcae"/><circle cx="52" cy="-25" r="6" fill="#f4c542"/><circle cx="52" cy="-9" r="2.4" fill="#ffffff"/>',
   santa: '<path d="M24 19 C32 -14 64 -20 86 8 C90 14 90 20 88 26 C82 16 77 13 74 20Z" fill="#cf3f36"/><path d="M22 21 Q48 5 76 20" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/><circle cx="88" cy="29" r="7" fill="#ffffff"/>',
 };
-/** What the panda has on: headphones while you focus, otherwise something for the day or the hour. */
-function wears(now, focusing) {
+/** What the panda has on: the hat you picked. On 'auto' it dresses for the day, and it puts headphones on while you focus. */
+function wears(now, focusing, hat) {
+  if (HATS[hat]) return hat;
   const d = new Date(now), day = (d.getMonth() + 1) * 100 + d.getDate(), h = d.getHours();
-  return focusing ? 'phones' : day === 1231 || day === 101 ? 'party' : day >= 1224 && day <= 1226 ? 'santa' : h >= 22 || h < 5 ? 'cap' : '';
+  return focusing ? 'phones' : hat === 'none' ? '' : day === 1231 || day === 101 ? 'party' : day >= 1224 && day <= 1226 ? 'santa' : h >= 22 || h < 5 ? 'cap' : '';
 }
 const FACE = { hop: 'excited', party: 'excited', giggle: 'excited', pet: 'excited', shake: 'worried', wave: 'proud', nod: 'proud', spin: 'worried', munch: 'happy' };
 const PUFF = {
-  heart: '<path d="M10 17 C2 11 1 7 3 4.500 C5 2 8.500 3 10 6 C11.500 3 15 2 17 4.500 C19 7 18 11 10 17Z" fill="#ff7d9c"/>',
-  star: '<path d="M10 1 L12.600 7.200 L19 7.800 L14 12 L15.600 18.500 L10 15 L4.400 18.500 L6 12 L1 7.800 L7.400 7.200Z" fill="#f4b83f"/>',
+  heart: '<path d="M10 17 C2 11 1 7 3 4.5 C5 2 8.5 3 10 6 C11.5 3 15 2 17 4.5 C19 7 18 11 10 17Z" fill="#ff7d9c"/>',
+  star: '<path d="M10 1 L12.6 7.2 L19 7.8 L14 12 L15.6 18.5 L10 15 L4.4 18.5 L6 12 L1 7.8 L7.4 7.2Z" fill="#f4b83f"/>',
   leaf: '<path d="M2 14 C3 5 10 2 18 3 C18 11 12 17 2 14Z" fill="#7fb36c"/>',
 };
 /** Little hearts, stars or leaves that fly off the panda. */
@@ -748,11 +764,78 @@ function Puffs({ kind, size }) {
     </Animated.View>
   ));
 }
-const face = (mood) => panda(mood).replace(/ aria-hidden="true"/, '').replace('>', C.rim ? '><g fill="' + C.rim + '"><circle cx="22" cy="24" r="13.5"/><circle cx="78" cy="24" r="13.5"/></g>' : '>');
-const paw = (x, y) => '<circle cx="' + x + '" cy="' + y + '" r="10.500" fill="' + K + '" stroke="' + (C.rim || K) + '" stroke-width="' + (C.rim ? 2 : 0) + '"/><ellipse cx="' + x + '" cy="' + (y + 2.5) + '" rx="4" ry="3.200" fill="#ff9cb5"/><circle cx="' + (x - 4.5) + '" cy="' + (y - 3) + '" r="1.600" fill="#ff9cb5"/><circle cx="' + x + '" cy="' + (y - 5) + '" r="1.600" fill="#ff9cb5"/><circle cx="' + (x + 4.5) + '" cy="' + (y - 3) + '" r="1.600" fill="#ff9cb5"/>';
+const plain = (mood) => panda(mood).replace(/ aria-hidden="true"/, '').replace('>', C.rim ? '><g fill="' + C.rim + '"><circle cx="22" cy="24" r="13.5"/><circle cx="78" cy="24" r="13.5"/></g>' : '>');
+/** Eyes, mouth and little extras for a skin. `k` = nose and mouth, `e` = eyes, `on` = closed eyes, `one` = leave the right eye to the skin. */
+function feats(m, { k = K, e = '#0b0b0f', on = '#ffffff', one } = {}) {
+  const open = (x) => '<ellipse cx="' + x + '" cy="60" rx="5.6" ry="6.4" fill="' + e + '"/><circle cx="' + (x + 1.9) + '" cy="57.6" r="2.3" fill="#ffffff"/><circle cx="' + (x - 2) + '" cy="62.4" r="1.05" fill="#ffffff" fill-opacity="0.85"/>';
+  const arc = (x, up) => '<path d="M' + (x - 5) + ' ' + (up ? 61.5 : 60) + ' q5 ' + (up ? -6.5 : 5) + ' 10 0" stroke="' + on + '" stroke-width="2.6" fill="none" stroke-linecap="round"/>';
+  const eye = (x, right) => (right && one ? '' : m === 'excited' || (m === 'proud' && right) ? arc(x, true) : m === 'sleepy' || m === 'shut' ? arc(x) : open(x));
+  const line = (d, w) => '<path d="' + d + '" stroke="' + k + '" stroke-width="' + w + '" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+  return eye(36) + eye(64, true) + '<ellipse cx="50" cy="67.6" rx="3.6" ry="2.6" fill="' + k + '"/>' +
+    (m === 'excited' ? '<path d="M44.5 72.5 q5.5 8 11 0 z" fill="' + k + '"/>' : m === 'worried' ? line('M46.5 75 q3.5 -2.6 7 0', 2.1) + line('M30 46.5 q5 -3.2 9.5 -0.6 M60.5 45.9 q4.5 -2.6 9.5 0.6', 2.2) : m === 'sleepy' ? '<ellipse cx="50" cy="74.5" rx="2.2" ry="1.8" fill="' + k + '"/>' : m === 'proud' ? line('M44 71.5 q6 7 12 0', 2.4) : line('M45.5 72 q2.25 2.6 4.5 0 q2.25 2.6 4.5 0', 2)) + extras(m);
+}
+const extras = (m) => (m === 'worried' ? '<path d="M85 47 q3.6 5.4 0 8 q-3.6 -2.6 0 -8z" fill="#7fd8ff"/>' : m === 'excited' ? '<path d="M92 12 l1.6 4 4 1.6 -4 1.6 -1.6 4 -1.6 -4 -4 -1.6 4 -1.6z" fill="#f4c542"/>' : m === 'sleepy' ? '<path d="M84 14 h6 l-6 7 h6 M93 4 h4 l-4 5 h4" stroke="#9fb0e6" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' : '');
+const PL = 'M43 52 C47 62 40 72 31 70 C24 68 26 56 32 51 C35 49 40 49 43 52z', PR = 'M57 52 C53 62 60 72 69 70 C76 68 74 56 68 51 C65 49 60 49 57 52z';
+const at = (tag, fill, rest = '') => '<' + tag + ' fill="' + fill + '"' + rest + '/>';
+const path = (d, fill, rest) => at('path d="' + d + '"', fill, rest), ball = (x, y, size, fill, rest) => at('circle cx="' + x + '" cy="' + y + '" r="' + size + '"', fill, rest);
+const oval = (x, y, rx, ry, fill, rest) => at('ellipse cx="' + x + '" cy="' + y + '" rx="' + rx + '" ry="' + ry + '"', fill, rest);
+const draw = (d, color, w, rest = '') => '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="' + w + '" stroke-linecap="round" stroke-linejoin="round"' + rest + '/>';
+const patches = (c) => path(PL, c) + path(PR, c), blush = (c, a) => oval(24, 73, 6.5, 4, c, ' fill-opacity="' + a + '"') + oval(76, 73, 6.5, 4, c, ' fill-opacity="' + a + '"');
+const asleep = (m) => m === 'sleepy' || m === 'shut';
+const BLOCKS = ['..KKK...', '.KKKWWWW', '.KKWWWWW', '.WWWWWWW', 'WWWWWWWW', 'WWWKKKKW', 'WWKKLKKW', 'WWKBBKKW', 'WWKBBKWW', 'WWWKKWWK', 'WPPWWWWW', 'WPPWWWWK', '.WWWWWWW', '.GWWWWWW', '..GGWWWW', '....GGGG'];
+/** Skins you unlock: [name, level, paw colour, drawing for a mood]. `rim` is the pale edge used on dark looks. */
+const SKINS = {
+  classic: ['Classic', 1, K, (m) => plain(m === 'shut' ? 'sleepy' : m).replace(m === 'shut' ? /<text.*?<\/text>/g : /$^/, '').replace(/<svg[^>]*>|<\/svg>/g, '')],
+  red: ['Red panda', 2, '#7c2f17', (m) => path('M10 34 Q6 10 24 12 Q38 15 40 28Z M90 34 Q94 10 76 12 Q62 15 60 28Z', '#7c2f17') + path('M14 32 Q12 16 24 17 Q33 19 34 28Z M86 32 Q88 16 76 17 Q67 19 66 28Z', '#fff4e4') + ball(50, 56, 40, '#c8562b') +
+    path('M50 16 Q58 32 50 46 Q42 32 50 16Z', '#a5431f') + oval(35, 45, 8, 5, '#fff4e4', ' transform="rotate(-18 35 45)"') + oval(65, 45, 8, 5, '#fff4e4', ' transform="rotate(18 65 45)"') +
+    path('M10.5 61 Q22 60 27 70 Q30 82 26 88 Q12 78 10.5 61Z M89.5 61 Q78 60 73 70 Q70 82 74 88 Q88 78 89.5 61Z', '#fff4e4') + path('M33 66 Q31 82 36 92 L42 95 Q36 80 38 68Z M67 66 Q69 82 64 92 L58 95 Q64 80 62 68Z', '#7c2f17') + oval(50, 75, 15, 12, '#fff4e4') + feats(m, { on: '#2b0f06' })],
+  dumpling: ['Dumpling', 4, K, (m, rim) => oval(50, 96, 44, 5, '#c08f59') + (rim ? ball(17, 42, 12, rim) + ball(83, 42, 12, rim) : '') + ball(17, 42, 9.5, K) + ball(83, 42, 9.5, K) + path('M8 78 C4 48 26 34 38 22 Q50 8 62 22 C74 34 96 48 92 78 C91 98 9 98 8 78Z', '#fbf1df') +
+    draw('M50 14 Q48 30 50 42 M41 20 Q35 34 26 44 M59 20 Q65 34 74 44 M45.5 16 Q41 32 38 43 M54.5 16 Q59 32 62 43', '#dcc6a2', 2.4) + path('M44 15 Q50 5 56 15 Q50 21 44 15Z', '#dcc6a2') + patches(K) + feats(m) + blush('#ffa98f', 0.8)],
+  cookie: ['Cookie', 6, '#4a2917', (m) => ball(22, 24, 12, '#b87839') + ball(22, 24, 8.5, '#4a2917') + path('M60.6 17.9 A8 8 0 0 0 69 30 A8 8 0 0 0 80 39 A6 6 0 0 0 89 44.8 A41 41 0 1 1 60.6 17.9Z', '#b87839') + path('M60.4 16.9 A8 8 0 0 0 69 30 A8 8 0 0 0 80 39 A6 6 0 0 0 88 43.1 A40 40 0 1 1 60.4 16.9Z', '#d79a56') +
+    path('M50 21 Q55 21 58 23 A9 9 0 0 0 67 34 A9 9 0 0 0 78 43 Q83 48 83 58 Q82 66 78 70 Q74 64 71 74 Q67 86 60 80 Q54 76 50 86 Q45 90 41 81 Q36 76 30 84 Q24 82 23 72 Q16 70 17 56 C16 36 28 21 50 21Z', '#fff6e8') + draw('M23 35 l5 -3 M40 27 l5 2 M22 47 l1 5 M77 50 l2 4', '#e0703f', 2.6) + draw('M31 41 l4 2 M52 36 l5 -1 M66 42 l3 3', '#7fb36c', 2.6) +
+    patches('#4a2917') + feats(m, { k: '#4a2917' }) + ball(84, 26, 2, '#d79a56') + ball(91, 32, 1.5, '#d79a56') + ball(92, 21, 1.2, '#b87839')],
+  pixel: ['Pixel', 8, K, (m, rim) => {
+    const color = { K, W: '#ffffff', P: '#ff9cb5', G: '#d5d6e0', B: '#0b0b0f', L: '#ffffff' }, shut = asleep(m) || m === 'excited';
+    let under = '', out = '';
+    BLOCKS.forEach((half, y) => [...half, ...[...half].reverse()].forEach((q, x) => {
+      const c = shut && (q === 'L' || q === 'B') ? (y === (m === 'excited' ? 6 : 7) ? 'W' : 'K') : m === 'worried' && y === 11 && x > 6 && x < 9 ? 'W' : m === 'worried' && y === 12 && x > 5 && x < 10 ? 'K' : (m === 'excited' || m === 'proud') && y === 12 && x > 6 && x < 9 ? 'K' : (m === 'excited' || m === 'proud') && y === 11 && (x === 6 || x === 9) ? 'K' : q;
+      if (color[c]) out += '<rect x="' + (10 + x * 5) + '" y="' + (16 + y * 5) + '" width="5.15" height="5.15" fill="' + color[c] + '"/>';
+      if (rim && y < 3 && c === 'K') under += '<rect x="' + (8 + x * 5) + '" y="' + (14 + y * 5) + '" width="9" height="9" fill="' + rim + '"/>';
+    }));
+    return under + out + extras(m);
+  }],
+  origami: ['Origami', 10, K, (m, rim) => {
+    const p = (d, c) => at('path d="' + d + '"', c, ' stroke="' + c + '" stroke-width="0.5" stroke-linejoin="round"');
+    const eyes = asleep(m) ? draw('M32 60 L36.5 63 L41 60 M59 60 L63.5 63 L68 60', '#ffffff', 2) : m === 'excited' ? draw('M32 62 L36.5 58 L41 62 M59 62 L63.5 58 L68 62', '#ffffff', 2) : path('M32 61 l4.5 -4.5 l4.5 4.5 l-4.5 4.5z M59 61 l4.5 -4.5 l4.5 4.5 l-4.5 4.5z', '#ffffff') + path('M34 61 l3 -3 l3 3 l-3 3z M61 61 l3 -3 l3 3 l-3 3z', '#0b0b0f');
+    return (rim ? draw('M8 32 L16 10 L34 22 L24 38Z M92 32 L84 10 L66 22 L76 38Z', rim, 5) : '') + p('M8 32 L16 10 L34 22Z', '#3a3642') + p('M8 32 L34 22 L24 38Z', '#1f1c24') + p('M92 32 L84 10 L66 22Z', '#2d2a34') + p('M92 32 L66 22 L76 38Z', '#17151b') + p('M50 14 L24 24 L50 44Z', '#ffffff') + p('M50 14 L76 24 L50 44Z', '#eceaf2') + p('M24 24 L10 50 L50 44Z', '#f4f2f8') + p('M76 24 L90 50 L50 44Z', '#dedbe8') +
+      p('M10 50 L22 82 L50 66Z', '#ffffff') + p('M90 50 L78 82 L50 66Z', '#e6e3ee') + p('M10 50 L50 44 L50 66Z', '#e9e6f0') + p('M90 50 L50 44 L50 66Z', '#d2cedf') + p('M22 82 L50 96 L50 66Z', '#dedbe8') + p('M78 82 L50 96 L50 66Z', '#c4bfd3') + p('M24 62 L33 48 L45 54 L38 71Z', K) + p('M76 62 L67 48 L55 54 L62 71Z', '#1c1a20') + p('M24 62 L33 48 L36 60Z', '#46414f') + p('M55 54 L67 48 L64 60Z', '#3a3642') +
+      eyes + p('M45 70 L55 70 L50 76Z', K) + (m === 'worried' ? draw('M46 82 L50 79 L54 82', K, 1.8) : m === 'excited' || m === 'proud' ? draw('M45 79 L50 83 L55 79', K, 1.8) : '') + p('M14 66 L25 70 L19 76Z', '#ff9cb5') + p('M86 66 L75 70 L81 76Z', '#f07f9c') + extras(m);
+  }],
+  ink: ['Ink brush', 13, '#1d1b20', (m, rim) => {
+    const I = '#1d1b20', W = '#fffdf6', ears = 'M12 30 C6 18 17 9 27 13 C35 17 32 25 24 29 C20 32 15 35 12 30Z M88 30 C95 17 82 8 73 13 C65 18 69 26 77 29 C81 32 86 35 88 30Z';
+    return (rim ? draw(ears, rim, 5) + ball(50, 56, 43.5, rim) : '') + oval(50, 56, 39, 39, W) + draw('M27 23 C38 13 63 12 76 25 C92 41 94 68 78 84 C62 98 36 98 21 83 C8 68 8 46 20 31', I, 4.5) + draw('M20 31 C17 36 14 42 13 47', I, 1.6) + path(ears, I) + path('M44 51 C49 61 41 74 31 71 C22 68 26 55 32 50 C36 47 41 47 44 51Z M56 51 C52 60 59 73 69 71 C78 68 75 55 68 50 C64 47 59 47 56 51Z', '#33313a') +
+      (asleep(m) ? draw('M32 60 q5 4 10 0 M58 60 q5 4 10 0', W, 2.2) : m === 'excited' ? draw('M32 62 q5 -6 10 0 M58 62 q5 -6 10 0', W, 2.4) : ball(37, 59, 3, W) + (m === 'proud' ? draw('M58 61 q5 -5 10 0', W, 2.4) : ball(63, 59, 3, W))) +
+      path('M45.5 67 Q50 64.5 54.5 67 Q51 72 50 72 Q48 72 45.5 67Z', I) + (m === 'worried' ? draw('M45 78 q5 -4 10 0 M29 45 l8 -3 M71 45 l-8 -3', I, 1.8) : m === 'excited' || m === 'proud' ? draw('M42 75 q8 8 16 0', I, 2) : draw('M50 72 q-1 5 -6 4 M50 72 q2 5 6 3.5', I, 1.7)) +
+      '<g transform="rotate(5 79 85)"><rect x="72" y="78" width="15" height="15" rx="2" fill="#cf3f36"/></g>' + path('M75 90 C75 82 80 79 85 80 C85 87 81 91 75 90Z', W) + extras(m);
+  }],
+  night: ['Night sky', 16, '#f2dcae', (m) => {
+    const N = '#1a2346', L = '#f2dcae';
+    return ball(22, 24, 12, L) + ball(26.5, 21, 9.5, N) + ball(78, 24, 12, L) + ball(73.5, 21, 9.5, N) + ball(50, 56, 40, N, ' stroke="' + L + '" stroke-width="2"') + path('M16 74 Q32 64 50 78 T86 71 Q78 94 50 94 Q24 94 16 74Z', '#26335f') + draw('M28 36 L38 28 L50 33 L60 25 L70 34', L, 0.9, ' stroke-opacity="0.6"') +
+      [[28, 36, 1.8], [38, 28, 1.4], [50, 33, 2.1], [60, 25, 1.4], [70, 34, 1.8], [50, 48, 1], [18, 52, 1], [82, 50, 1.2], [30, 86, 1], [68, 88, 1.3], [50, 90, 0.9]].map((q) => ball(q[0], q[1], q[2], L)).join('') + patches(L) + feats(m, { k: L, e: N, on: N }) +
+      path('M24 69 l1.2 2.8 2.8 1.2 -2.8 1.2 -1.2 2.8 -1.2 -2.8 -2.8 -1.2 2.8 -1.2z M76 69 l1.2 2.8 2.8 1.2 -2.8 1.2 -1.2 2.8 -1.2 -2.8 -2.8 -1.2 2.8 -1.2z', '#ff9f85');
+  }],
+  patch: ['Patchwork', 20, '#5b4a63', (m) => {
+    const F = '#f4ead8', B = '#5b4a63', dash = ' stroke-dasharray="3 2.6"', ring = (x, y, size, c) => '<circle cx="' + x + '" cy="' + y + '" r="' + size + '" fill="none" stroke="' + c + '" stroke-width="1.3"' + dash + '/>';
+    return ball(22, 24, 12, B) + ball(78, 24, 12, '#c96b4b') + ring(22, 24, 8.5, '#cbbbd2') + ring(78, 24, 8.5, '#f7d3c2') + ball(50, 56, 40, F) + path('M50 16 A40 40 0 0 1 88 44 L64 40 L50 34Z', '#a9c39a') + path('M12 68 L30 76 L34 92 A40 40 0 0 1 12 68Z', '#e8b25a') + ball(60, 25, 1.8, F) + ball(70, 31, 1.8, F) + ball(80, 38, 1.8, F) + ball(55, 31, 1.5, F) +
+      draw('M50 18 L50 34 L64 40 L87 44 M13 68 L30 76 L34 91', '#7a5b45', 1.5, dash) + ring(50, 56, 37, '#cdb896') + patches(B) + feats(m, { k: B, one: true }) + ball(64, 60, 7, '#e8b25a', ' stroke="#a87424" stroke-width="1.3"') + draw('M61.8 57.8 L66.2 62.2 M66.2 57.8 L61.8 62.2', '#6d4a12', 1) + [[61.8, 57.8], [66.2, 57.8], [61.8, 62.2], [66.2, 62.2]].map((q) => ball(q[0], q[1], 1.2, '#6d4a12')).join('') + blush('#ef9a86', 0.65);
+  }],
+};
+const face = (mood, skin) => '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">' + (SKINS[skin] || SKINS.classic)[3](mood, C.rim) + '</svg>';
+const hatArt = (id) => (HATS[id] ? HATS[id][2] : WEAR[id] || '');
+const paw = (x, y, c) => '<circle cx="' + x + '" cy="' + y + '" r="10.5" fill="' + c + '" stroke="' + (C.rim || c) + '" stroke-width="' + (C.rim ? 2 : 0) + '"/><ellipse cx="' + x + '" cy="' + (y + 2.5) + '" rx="4" ry="3.2" fill="#ff9cb5"/><circle cx="' + (x - 4.5) + '" cy="' + (y - 3) + '" r="1.6" fill="#ff9cb5"/><circle cx="' + x + '" cy="' + (y - 5) + '" r="1.6" fill="#ff9cb5"/><circle cx="' + (x + 4.5) + '" cy="' + (y - 3) + '" r="1.6" fill="#ff9cb5"/>';
 const over = (inner) => '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">' + inner + '</svg>';
 /** The mascot. It breathes, blinks and nibbles by itself; `act` = {name, key} makes it do something once. */
-function Panda({ mood, size = 56, act, wear, awake = true, onPress, onLongPress }) {
+function Panda({ mood, size = 56, act, wear, skin = 'classic', awake = true, onPress, onLongPress, label = 'Panda' }) {
   const breath = useSway(1700, awake), y = useRef(new Animated.Value(0)).current, x = useRef(new Animated.Value(0)).current, turn = useRef(new Animated.Value(0)).current;
   const fat = useRef(new Animated.Value(1)).current, shut = useRef(new Animated.Value(0)).current, hand = useRef(new Animated.Value(0)).current;
   const [doing, setDoing] = useState(null);
@@ -797,31 +880,24 @@ function Panda({ mood, size = 56, act, wear, awake = true, onPress, onLongPress 
     return () => clearTimeout(t);
   }, [awake, mood]);
   const name = doing && doing.name, look = FACE[name] || mood, fill = { position: 'absolute', left: 0, top: 0 };
-  const art = useMemo(() => face(look), [look, C.rim]), closed = useMemo(() => face('sleepy').replace(/<text.*?<\/text>/g, ''), [C.rim]);
-  const wide = hand.interpolate({ inputRange: [-1, 1], outputRange: ['-24deg', '18deg'] });
+  const art = useMemo(() => face(look, skin), [look, skin, C.rim]), closed = useMemo(() => face('shut', skin), [skin, C.rim]);
+  const pads = (SKINS[skin] || SKINS.classic)[2], wide = hand.interpolate({ inputRange: [-1, 1], outputRange: ['-24deg', '18deg'] });
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Panda" hitSlop={6} onPress={onPress} onLongPress={onLongPress} disabled={!onPress} style={{ width: size, height: size }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={6} onPress={onPress} onLongPress={onLongPress} disabled={!onPress} style={{ width: size, height: size }}>
       <Animated.View style={{ width: size, height: size, transform: [{ translateX: x }, { translateY: y }, { translateY: breath.interpolate({ inputRange: [0, 1], outputRange: [0, -2.5] }) }, { rotate: breath.interpolate({ inputRange: [0, 1], outputRange: ['1.5deg', '-2.5deg'] }) }, { rotate: turn.interpolate({ inputRange: [-720, 720], outputRange: ['-720deg', '720deg'] }) }, { scaleY: fat }] }}>
         <Pop on={look}>
           <SvgXml xml={art} width={size} height={size} />
           {look === 'excited' || look === 'sleepy' ? null : <Animated.View style={[fill, { opacity: shut }]}><SvgXml xml={closed} width={size} height={size} /></Animated.View>}
         </Pop>
-        {wear ? <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: -size * 0.34 }}><SvgXml width={size} height={size * 1.34} xml={'<svg viewBox="0 -34 100 134" xmlns="http://www.w3.org/2000/svg">' + HATS[wear] + '</svg>'} /></View> : null}
-        {name === 'wave' ? <Animated.View pointerEvents="none" style={[fill, { transformOrigin: '80% 100%', transform: [{ rotate: wide }] }]}><SvgXml width={size} height={size} xml={over(paw(88, 66))} /></Animated.View> : null}
-        {name === 'munch' ? <Animated.View pointerEvents="none" style={[fill, { transform: [{ translateY: hand.interpolate({ inputRange: [0, 1], outputRange: [2, -3] }) }, { rotate: hand.interpolate({ inputRange: [0, 1], outputRange: ['-3deg', '3deg'] }) }] }]}><SvgXml width={size} height={size} xml={over('<g transform="rotate(-14 50 84)"><rect x="16" y="79" width="68" height="9" rx="4" fill="#7fb36c"/><rect x="36" y="77.500" width="3.500" height="12" rx="1.700" fill="#4f8250"/><rect x="60" y="77.500" width="3.500" height="12" rx="1.700" fill="#4f8250"/><path d="M83 82 C90 71 97 72 100 74 C97 83 90 87 83 82Z" fill="#7fb36c"/></g>' + paw(26, 88) + paw(74, 84))} /></Animated.View> : null}
+        {wear ? <View pointerEvents="none" style={{ position: 'absolute', left: -size * 0.12, top: -size * 0.42 }}><SvgXml width={size * 1.24} height={size * 1.46} xml={'<svg viewBox="-12 -42 124 146" xmlns="http://www.w3.org/2000/svg">' + hatArt(wear) + '</svg>'} /></View> : null}
+        {name === 'wave' ? <Animated.View pointerEvents="none" style={[fill, { transformOrigin: '80% 100%', transform: [{ rotate: wide }] }]}><SvgXml width={size} height={size} xml={over(paw(88, 66, pads))} /></Animated.View> : null}
+        {name === 'munch' ? <Animated.View pointerEvents="none" style={[fill, { transform: [{ translateY: hand.interpolate({ inputRange: [0, 1], outputRange: [2, -3] }) }, { rotate: hand.interpolate({ inputRange: [0, 1], outputRange: ['-3deg', '3deg'] }) }] }]}><SvgXml width={size} height={size} xml={over('<g transform="rotate(-14 50 84)"><rect x="16" y="79" width="68" height="9" rx="4" fill="#7fb36c"/><rect x="36" y="77.5" width="3.5" height="12" rx="1.7" fill="#4f8250"/><rect x="60" y="77.5" width="3.5" height="12" rx="1.7" fill="#4f8250"/><path d="M83 82 C90 71 97 72 100 74 C97 83 90 87 83 82Z" fill="#7fb36c"/></g>' + paw(26, 88, pads) + paw(74, 84, pads))} /></Animated.View> : null}
       </Animated.View>
       {doing && PUFFS[name] ? <Puffs key={doing.key} kind={PUFFS[name]} size={size} /> : null}
     </Pressable>
   );
 }
 const PUFFS = { hop: 'leaf', party: 'star', giggle: 'heart', pet: 'heart' };
-/** What it answers when you tap it. */
-const CHAT = {
-  home: [['wave', 'Hi! I am on your side.'], ['munch', 'Snack break. You should drink some water too.'], ['giggle', 'Hehe, that tickles!'], ['nod', 'One small thing first. Then the next.']],
-  calendar: [['wave', 'Tap a day to look inside.'], ['nod', 'Leave some empty space too.'], ['munch', 'Planning makes me hungry.'], ['giggle', 'Hehe!']],
-  focus: [['nod', 'Just one thing. I will wait here.'], ['wave', 'You can always start again.'], ['munch', 'Nom nom. Take your time.']],
-  notes: [['nod', 'Write it down, then let it go.'], ['munch', 'Notes are snacks for later.'], ['giggle', 'I will not peek. Promise.']],
-};
 /** The panda on Calendar, Focus and Notes: it leans over the tab bar at the bottom left. */
 function Peek({ show, bottom, text, ...rest }) {
   const v = useRef(new Animated.Value(show ? 1 : 0)).current, [here, setHere] = useState(show);
@@ -1157,6 +1233,39 @@ function SaySheet({ onClose, onItem, onNote }) {
 
 // ---------- options ----------
 function Row({ label, children }) { return <View style={s.row}><Text style={[s.rowT, { flex: 1 }]}>{label}</Text>{children}</View>; }
+const levelOf = (xp) => Math.floor(xp / PER_LEVEL) + 1;
+/** Opens when you tap the panda. A tap on something locked only tries it on up here. */
+function WardrobeSheet({ set, xp, mood, now, onChange, onClose }) {
+  const [part, setPart] = useState('skin'), [pick, setPick] = useState(null), [act, setAct] = useState(null);
+  const level = levelOf(xp), all = part === 'skin' ? SKINS : HATS, open = (l) => set.all || level >= l;
+  const skin = pick && pick.skin ? pick.skin : set.skin, hat = pick && pick.hat ? pick.hat : set.hat, need = pick && all[pick.id] ? all[pick.id][1] : 0;
+  const wearing = wears(now, false, hat), left = Object.values(SKINS).concat(Object.values(HATS)).map((x) => x[1]).filter((l) => l > level).sort((a, b) => a - b)[0];
+  const choose = (id) => {
+    buzz();
+    const ok = !all[id] || open(all[id][1]);
+    setPick(ok ? null : { id, [part]: id });
+    if (ok) onChange({ [part]: id });
+    setAct({ name: ok ? 'giggle' : 'nod', key: Date.now() });
+  };
+  const tiles = (part === 'hat' ? [['auto', 'Surprise me', 1], ['none', 'No hat', 1]] : []).concat(Object.keys(all).map((id) => [id, all[id][0], all[id][1]]));
+  return (
+    <Sheet title="Panda" left="Close" onClose={onClose}>{() => <>
+      <View style={s.stage}><Panda size={104} mood={mood === 'worried' ? 'happy' : mood} skin={skin} wear={wearing} act={act} label="Panda preview" onPress={() => setAct({ name: 'hop', key: Date.now() })} /></View>
+      <Text style={[s.hint, { textAlign: 'center' }]}>{need ? all[pick.id][0] + ' unlocks at level ' + need + '. You are at level ' + level + '.' : left && !set.all ? 'Level ' + level + '. ' + (PER_LEVEL - (xp % PER_LEVEL)) + ' XP to level ' + (level + 1) + (left === level + 1 ? ' and something new.' : '.') : 'Everything is unlocked.'}</Text>
+      <View style={[s.wrap, { justifyContent: 'center' }]}>{[['skin', 'Skins'], ['hat', 'Hats']].map(([k, l]) => <Chip key={k} label={l} on={part === k} onPress={() => { setPart(k); setPick(null); }} />)}</View>
+      <View style={s.closet}>{tiles.map(([id, name, l]) => {
+        const locked = !open(l), on = set[part] === id;
+        return (
+          <Press key={part + id} accessibilityLabel={name + (locked ? ', locked until level ' + l : '')} accessibilityState={{ selected: on }} box={{ width: '31.5%' }} onPress={() => choose(id)} style={[s.peg, on && { borderColor: C.blue }]}>
+            <View style={locked && { opacity: 0.45 }}><SvgXml width={74} height={part === 'skin' ? 66 : 87} xml={'<svg viewBox="' + (part === 'skin' ? '-6 4 112 100' : '-12 -42 124 146') + '" xmlns="http://www.w3.org/2000/svg">' + SKINS[part === 'skin' ? id : set.skin][3]('happy', C.rim) + (part === 'hat' ? hatArt(id === 'auto' ? wears(now, false, 'auto') || 'party' : id) : '') + '</svg>'} /></View>
+            <Text numberOfLines={1} style={s.pegT}>{name}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, height: 17 }}>{locked ? <Ionicons name="lock-closed" size={11} color={C.dim} /> : on ? <Ionicons name="checkmark-circle" size={14} color={C.blue} /> : null}{locked ? <Text style={s.pegL}>Level {l}</Text> : null}</View>
+          </Press>
+        );
+      })}</View>
+    </>}</Sheet>
+  );
+}
 const LEADS = [[0, 'At the time'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [60, '1 h']];
 function OptionsSheet({ set, onChange, onClose, onErase }) {
   const [allowed, setAllowed] = useState(null);
@@ -1202,6 +1311,7 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       <Btn label="Send a test" onPress={test} />
       {msg ? <Text style={[s.hint, { marginTop: 10, marginBottom: 0 }]}>{msg}</Text> : null}
       <Text style={s.sec}>Touch</Text>
+      <Row label="Unlock all skins and hats"><Switch accessibilityLabel="Unlock all skins and hats" value={set.all} trackColor={{ true: C.green, false: C.track }} onValueChange={(all) => onChange({ all })} /></Row>
       <Row label="Moving background"><Switch accessibilityLabel="Moving background" value={set.alive} trackColor={{ true: C.green, false: C.track }} onValueChange={(alive) => onChange({ alive })} /></Row>
       <Row label="Vibrate on taps"><Switch accessibilityLabel="Vibrate on taps" value={set.haptics} trackColor={{ true: C.green, false: C.track }} onValueChange={(haptics) => onChange({ haptics })} /></Row>
       <Text style={s.sec}>Your data</Text>
@@ -1435,7 +1545,7 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const SET = { name: '', theme: 'panda', alive: true, lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
+const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
 const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -1451,7 +1561,7 @@ function Main() {
   const [broken, setBroken] = useState(false);
   const [fly, setFly] = useState(null);
   const [act, setAct] = useState(null);
-  const taps = useRef({ n: 0, at: 0 });
+  const seen = useRef(null);
   const saving = useRef(Promise.resolve());
   const focusOn = !!(db && db.focus);
   const { width } = useWindowDimensions(), phone = useColorScheme();
@@ -1514,6 +1624,16 @@ function Main() {
     const t = setTimeout(() => setToast(null), 5000);
     return () => clearTimeout(t);
   }, [toast]);
+  // a new level: say what it unlocked
+  const level = db ? levelOf(db.xp) : 0;
+  useEffect(() => {
+    if (!level) return;
+    if (seen.current && level > seen.current) {
+      const got = Object.values(SKINS).concat(Object.values(HATS)).filter((x) => x[1] > seen.current && x[1] <= level).map((x) => x[0].toLowerCase());
+      setAct({ name: 'party', key: Date.now(), text: 'Level ' + level + '!' + (got.length && !db.set.all ? ' New: ' + got.join(' and ') + '. Tap me to try.' : '') });
+    }
+    seen.current = level;
+  }, [level]);
   useEffect(() => {
     if (!act || !act.text) return undefined;
     const t = setTimeout(() => setAct((a) => (a ? { ...a, text: '' } : a)), 4200);
@@ -1537,14 +1657,7 @@ function Main() {
   };
   /** Makes the panda do something, and say something if there is `text`. */
   const react = (name, text = '') => setAct({ name, text, key: Date.now() });
-  function tapPanda() {
-    const t = Date.now(), quick = t - taps.current.at < 1500 ? (taps.current.quick || 0) + 1 : 0, lines = CHAT[tab];
-    taps.current = { n: taps.current.n + 1, at: t, quick };
-    buzz();
-    if (quick >= 4) { taps.current.quick = 0; return react('spin', 'Whoa, I am dizzy!'); }
-    if (tab === 'focus' && db.focus) return react('nod', PEP[taps.current.n % PEP.length]);
-    return react(...lines[(taps.current.n - 1) % lines.length]);
-  }
+  const wardrobe = () => { buzz(); setMenu(false); setSheet({ wardrobe: true }); };
   const options = () => { buzz(); setSheet({ options: true }); };
   const setOption = (p) => setDb((d) => ({ ...d, set: { ...d.set, ...p } }));
   const put = (list, x) => (list.some((y) => y.id === x.id) ? list.map((y) => (y.id === x.id ? x : y)) : [...list, x]);
@@ -1606,7 +1719,7 @@ function Main() {
   function startFocus(f) {
     const t = Date.now();
     buzz(); smooth();
-    react('wave', 'Headphones on. Let us go!');
+    react('wave', HATS[db.set.hat] ? 'Let us go!' : 'Headphones on. Let us go!');
     setNow(t);
     setDb((d) => ({ ...d, focus: { ...f, startedAt: t, pausedAt: 0, pausedMs: 0, pick: 25, limit: 25 * MIN, steps: [] } }));
     askToNotify().then((ok) => { if (ok) setDb((d) => ({ ...d })); }).catch(() => {});
@@ -1636,7 +1749,7 @@ function Main() {
   }
 
   const tabW = (width - 36) / TABS.length;
-  const pal = { mood: moodOf(db, now), wear: wears(now, focusOn), onPress: tapPanda, onLongPress: () => { cheer(); react('pet', 'Aww. Best human.'); } };
+  const pal = { mood: moodOf(db, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
   const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
   const list = { onToggle: toggle, onFix: fix, onOpen: (x) => setSheet({ item: x }) };
   return (
@@ -1686,6 +1799,7 @@ function Main() {
       {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={removeItem} /> : null}
       {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(n) => remove('notes', n)} onSave={saveNote} /> : null}
       {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
+      {sheet && sheet.wardrobe ? <WardrobeSheet set={db.set} xp={db.xp} mood={pal.mood} now={now} onChange={setOption} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.options ? <OptionsSheet set={db.set} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); setToast({ text: 'Everything was erased.' }); }} /> : null}
     </View>
   );
@@ -1726,6 +1840,8 @@ const makeStyles = (C) => StyleSheet.create({
   buddy: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
   bubble: { flex: 1, paddingHorizontal: 15, paddingVertical: 12 },
   peekSay: { position: 'absolute', left: 104, maxWidth: 200, paddingHorizontal: 13, paddingVertical: 9, borderBottomLeftRadius: 6 }, sayT: { color: C.text, fontSize: 15, lineHeight: 20 },
+  stage: { alignItems: 'center', paddingTop: 40, paddingBottom: 12 }, closet: { flexDirection: 'row', flexWrap: 'wrap', gap: '2.7%', rowGap: 10 },
+  peg: { alignItems: 'center', backgroundColor: C.raise, borderRadius: 18, borderWidth: 2.5, borderColor: 'transparent', paddingTop: 8, paddingBottom: 5 }, pegT: { color: C.text, fontSize: 13, fontWeight: '600', marginTop: 4 }, pegL: { color: C.dim, fontSize: 12 },
   line: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   time: { width: 50, color: C.dim, fontSize: 14, fontWeight: '600', paddingTop: 16 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
