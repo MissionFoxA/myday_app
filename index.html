@@ -142,7 +142,7 @@ label.f{display:block;font-size:14px;color:var(--m);margin:12px 0 5px}
 
 /* toast */
 .toast{position:fixed;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);opacity:0;z-index:40;background:var(--t);color:var(--g);padding:10px 16px;border-radius:14px;font-size:15px;font-weight:500;transition:.25s;max-width:min(420px,90vw);display:flex;gap:12px;align-items:center;pointer-events:none}
-.toast.on{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0)}.toast.on button{pointer-events:auto}
 .toast.err{background:#d9443a;color:#fff}
 .toast button{font-weight:600;color:var(--a)}
 .xpfly{position:fixed;z-index:41;left:50%;top:40%;transform:translate(-50%,0);font-size:28px;font-weight:600;color:var(--a);pointer-events:none;animation:fly 1.2s ease-out forwards}
@@ -1109,14 +1109,72 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
   function call(fn) {
-    var args = [].slice.call(arguments, 1), w = !!(WRITES && WRITES[fn]);
-    if (w) { WSEQ++; WOPEN++; }
-    var p = new Promise(function (ok, bad) {
+    var args = [].slice.call(arguments, 1);
+    if (WRITES && WRITES[fn]) return queueWrite(fn, args, false);
+    return rawCall(fn, args);
+  }
+  function rawCall(fn, args) {
+    return new Promise(function (ok, bad) {
       var r = google.script.run.withSuccessHandler(ok).withFailureHandler(function (e) { bad(e); });
       r[fn].apply(r, args);
     });
-    if (w) p.then(wDone, wDone);
+  }
+  // ---- Saves: one at a time, in the order you made them ----
+  // Two saves racing each other on Google's side could undo one another (a finished reminder coming back,
+  // a moved one copied). A save that fails for lack of connection is tried again, and it is kept on the phone
+  // until Google has it, so closing the app or losing signal right after a change loses nothing.
+  var WQ = Promise.resolve(), OUTK = 'myday_outbox';
+  function netErr(e) { return /No connection|Failed to fetch|NetworkError|Load failed|network|timed? ?out|too many times|try again|Service (error|unavailable)|Internal error|Lock|Exceeded maximum/i.test(String(e && e.message || e)); }
+  var SAFE_AGAIN = {}; // saving these twice does no harm
+  ('apiCompleteReminder apiReminderMove apiReminderDrop apiUpdateReminder apiEventDone apiRoutineDone apiGiftDone apiCardDone apiSnooze apiUnsnooze ' +
+   'apiDeleteNote apiUpdateNote apiDeleteEvent apiDismissSuggestion apiEmailDone apiEmailsDone apiSetWake apiRoutineToday apiSaveRoutines apiSaveGoals ' +
+   'apiPlaceDone apiNoteDateNo apiExtCalRemove apiExtCalColor').split(' ').forEach(function (f) { SAFE_AGAIN[f] = 1; });
+  /** Before sending a new item again, look whether Google already has it (the first try may have got through). */
+  var ALREADY = {
+    apiAddReminder: function (a) {
+      if (!a[1]) return null;
+      return rawCall('apiListReminders', []).then(function (list) {
+        var t = String(a[0] || '').trim().toLowerCase(), due = new Date(a[1]).getTime();
+        return (list || []).some(function (r) { return String(r.text).trim().toLowerCase() === t && Math.abs(new Date(r.due).getTime() - due) < 60000; }) ? { result: list } : null;
+      });
+    },
+    apiAddNote: function (a) {
+      return rawCall('apiListNotes', []).then(function (list) {
+        var t = String(a[0] || '').trim();
+        return (list || []).some(function (n) { return String(n.text).trim() === t; }) ? { result: list } : null;
+      });
+    }
+  };
+  function againOk(fn, args) { return !!(SAFE_AGAIN[fn] || (ALREADY[fn] && (fn !== 'apiAddReminder' || args[1])) || (fn === 'apiSaveEvent' && args[0] && args[0].id)); }
+  function outbox() { try { return JSON.parse(store(OUTK) || '[]'); } catch (e) { return []; } }
+  function outboxSet(l) { store(OUTK, JSON.stringify(l)); }
+  function queueWrite(fn, args, replay) {
+    WSEQ++; WOPEN++;
+    var it = { k: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), fn: fn, args: args, t: Date.now() };
+    var keep = againOk(fn, args);
+    if (keep) { var l = outbox(); l.push(it); outboxSet(l); }
+    var p = WQ.then(function () { return attempt(it, replay ? 1 : 0); });
+    WQ = p.catch(function () {});
+    var gone = function () { if (keep) outboxSet(outbox().filter(function (x) { return x.k !== it.k; })); };
+    p.then(function () { gone(); wDone(); }, function (e) { if (!netErr(e)) gone(); wDone(); });
     return p;
+  }
+  var WAITS = [1500, 4000, 8000, 15000, 30000, 60000];
+  function attempt(it, n) {
+    var check = n > 0 && ALREADY[it.fn] ? ALREADY[it.fn](it.args) : null;
+    return Promise.resolve(check).then(function (had) { return had ? had.result : rawCall(it.fn, it.args); }).catch(function (e) {
+      if (!netErr(e) || n >= WAITS.length || !againOk(it.fn, it.args)) throw e;
+      if (n === 1) toast('Saving… waiting for a connection', { ms: 3000 });
+      return new Promise(function (r) { setTimeout(r, WAITS[n]); }).then(function () { return attempt(it, n + 1); });
+    });
+  }
+  /** Saves left over from last time (the app was closed or lost signal mid-save) go out first. */
+  function replayOutbox() {
+    var l = outbox().filter(function (x) { return Date.now() - x.t < 3 * 864e5; });
+    outboxSet([]);
+    if (!l.length) return null;
+    var ps = l.map(function (x) { return queueWrite(x.fn, x.args, true).catch(function () {}); });
+    return Promise.all(ps);
   }
   // Saves and loads can overtake each other on the way to Google. A load that was under way while
   // something was being saved may carry the old state (a finished reminder still open, a new one missing),
@@ -1127,7 +1185,7 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
    'apiNoteDateNo apiPlaceAdd apiPlaceDone apiGoalToggle apiSaveGoals apiSetWake apiRoutineToday apiSaveRoutines apiEmailDone apiEmailsDone ' +
    'apiExtCalAdd apiExtCalRemove apiExtCalColor').split(' ').forEach(function (f) { WRITES[f] = 1; });
   function wDone() { WSEQ++; WOPEN = Math.max(0, WOPEN - 1); if (!WOPEN) { var l = IDLE; IDLE = []; l.forEach(function (f) { f(); }); } }
-  function whenIdle() { return new Promise(function (r) { if (!WOPEN) r(); else { IDLE.push(r); setTimeout(r, 3000); } }); }
+  function whenIdle() { return new Promise(function (r) { if (!WOPEN) r(); else { IDLE.push(r); setTimeout(r, 20000); } }); }
   /** A load whose answer is guaranteed not to be older than any save made on this phone. */
   function fresh(fn) {
     var args = arguments, tries = 0;
@@ -1135,7 +1193,7 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
       (function go() {
         var s0 = WSEQ;
         call.apply(null, args).then(function (r) {
-          if ((s0 === WSEQ && !WOPEN) || ++tries >= 3) ok(r); else whenIdle().then(go);
+          if ((s0 === WSEQ && !WOPEN) || ++tries >= 4) ok(r); else whenIdle().then(go);
         }, bad);
       })();
     });
@@ -1220,7 +1278,8 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
 
   // ---------- instant data: last answer is shown at once, fresh data replaces it ----------
   var cache = {};
-  try { var saved = JSON.parse(store('cache') || 'null'); if (saved && saved.day === new Date().toDateString()) cache = saved.data || {}; } catch (e) {}
+  // Yesterday's copy still opens the app at once: only the day-bound parts (today's Home, Focus cards) are left out.
+  try { var saved = JSON.parse(store('cache') || 'null'); if (saved) { cache = saved.data || {}; if (saved.day !== new Date().toDateString()) { delete cache.home; delete cache.now; } } } catch (e) {}
   function remember(k, v) { cache[k] = v; try { store('cache', JSON.stringify({ day: new Date().toDateString(), data: cache })); } catch (e) {} }
 
   // ---------- theme ----------
@@ -1415,22 +1474,34 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
   // ---- Instant changes on Home ----
   // What you do shows on this phone at once; the server is told in the background and its copy replaces ours when it comes back.
   // Each change is kept for 2 minutes, so an older copy from the server that is still on its way can't undo it.
-  var PEND = [], MARK = {};   // PEND: {b, rid, t} things just added or edited; MARK[key] = {done|hide|snz, t}
+  var PEND = [], MARK = {}, REMPATCH = {}; // REMPATCH[id] = {title, start, t}: a reminder edited here, until Google shows it   // PEND: {b, rid, t} things just added or edited; MARK[key] = {done|hide|snz, t}
   function markHome(key, m) { m.t = Date.now(); MARK[key] = m; if (m.done || m.hide) focGone(key); }
   function blkKey(b) { return b.type === 'reminder' ? 'rem:' + b.id : b.type === 'suggestion' ? 'sug:' + b.id : b.key; }
   function sameBlk(x, b) { return x.type === b.type && x.title === b.title && Math.abs(new Date(x.start) - new Date(b.start)) < 60000; }
   function overlay(h) {
     var now = Date.now();
-    PEND = PEND.filter(function (p) { return now - p.t < 120e3; });
-    Object.keys(MARK).forEach(function (k) { if (now - MARK[k].t > 120e3) delete MARK[k]; });
-    if (!h.blocks || (!PEND.length && !Object.keys(MARK).length)) return h;
+    PEND = PEND.filter(function (p) { return WOPEN || now - p.t < 120e3; }); // never drop a change that is still being saved
+    Object.keys(MARK).forEach(function (k) { if (!WOPEN && now - MARK[k].t > 120e3) delete MARK[k]; });
+    Object.keys(REMPATCH).forEach(function (k) { if (!WOPEN && now - REMPATCH[k].t > 600e3) delete REMPATCH[k]; });
+    if (!h.blocks || (!PEND.length && !Object.keys(MARK).length && !Object.keys(REMPATCH).length)) return h;
     var a = d0(new Date(h.day)), z = addD(a, 1), blocks = h.blocks.slice(), week = (h.week || []).map(function (d) { return Object.assign({}, d); });
+    var pk = Object.keys(REMPATCH);
+    if (pk.length) {
+      blocks.forEach(function (b) { var q = b.type === 'reminder' && REMPATCH[b.id]; if (q && b.title === q.title && new Date(b.start).getTime() === new Date(q.start).getTime() && !WOPEN) delete REMPATCH[b.id]; });
+      blocks = blocks.filter(function (b) { return !(b.type === 'reminder' && REMPATCH[b.id]); });
+      Object.keys(REMPATCH).forEach(function (id) {
+        var q = REMPATCH[id], st = new Date(q.start);
+        if (remDone[id] || !(sameDay(st, a) || (h.isToday && st < a))) return;
+        blocks.push({ type: 'reminder', id: id, title: q.title, start: q.start, missed: st < new Date() });
+      });
+    }
     PEND.forEach(function (p) {
       var b = p.b, st = new Date(b.start), en = new Date(b.end || b.start);
       if (p.rid) { var srv = blocks.filter(function (x) { return x.type === 'event' && x.id === p.rid; });
         if (srv.some(function (x) { return sameBlk(x, b) && x.end === b.end && x.location === b.location && x.color === b.color; })) return; // the server already has the change
         blocks = blocks.filter(function (x) { return !(x.type === 'event' && x.id === p.rid); }); }
       week.forEach(function (d) { var da = d0(new Date(d.date)), dz = addD(da, 1); if (!d.count && st < dz && (en > da || st >= da)) d.count = 1; }); // the day's dot
+      if (b.type === 'reminder' && (REMPATCH[b.id] || blocks.some(function (x) { return x.type === 'reminder' && x.id === b.id; }))) return;
       var on = b.type === 'reminder' ? (sameDay(st, a) || (h.isToday && st < a)) : (st < z && (en > a || st >= a));
       if (!on || blocks.some(function (x) { return sameBlk(x, b); })) return;
       blocks.push(Object.assign({}, b, { past: !b.allDay && en < new Date() }));
@@ -1564,14 +1635,16 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
   // A reminder counts once: it leaves at once, and more taps on it do nothing.
   var remDone = {};
   /** A reminder added a moment ago has a stand-in id until the server answers. */
+  /** The id a reminder has now (a card drawn earlier may still carry its old one). */
+  function liveId(id) { for (var g = 0; REMAP[id] && g < 20; g++) id = REMAP[id]; return id; }
   function realRemId(id) {
-    for (var g = 0; REMAP[id] && g < 20; g++) id = REMAP[id];
+    id = liveId(id);
     if (String(id).indexOf('tmp:') !== 0) return Promise.resolve(id);
     var p = PEND.filter(function (x) { return x.b.id === id || x.tmp === id; })[0];
-    if (!p || !p.p) return Promise.reject(new Error('Still saving, try again in a moment'));
-    p.tmp = id; return p.p.then(function (rid) { if (String(rid).indexOf('tmp:') === 0) throw new Error('Still saving, try again in a moment'); return rid; });
+    if (!p || !p.p) return Promise.reject(new Error('Still saving, try again in a moment')); return p.p.then(function (rid) { if (String(rid).indexOf('tmp:') === 0) throw new Error('Still saving, try again in a moment'); return rid; });
   }
   function doneReminder(id, btn, after) {
+    id = liveId(id);
     if (remDone[id]) return; remDone[id] = 1;
     var blk = btn && (btn.closest('.blk') || btn);
     if (btn) btn.disabled = true;
@@ -1968,7 +2041,9 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
   }
   /** Shows a changed reminder everywhere at once (Home, calendar, Focus); the server catches up behind. */
   function patchReminder(id, title, iso) {
+    id = liveId(id);
     var now = new Date(), due = new Date(iso), nb = null;
+    REMPATCH[id] = { title: title, start: iso, t: Date.now() };
     PEND.forEach(function (p) { if (p.b.type === 'reminder' && (p.b.id === id || p.tmp === id)) { p.b.title = title; p.b.start = iso; p.b.missed = due < now; } });
     Object.keys(homeDays).forEach(function (k) {
       var h = homeDays[k]; if (!h || !h.blocks) return;
@@ -1989,6 +2064,7 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
   /** Saves edits to one reminder one after another, so a quick second drag can never make a copy. */
   function editReminderNow(id, title, due, oldTitle) {
     var iso = due.toISOString();
+    id = liveId(id);
     patchReminder(id, title, iso);
     var q = REMQ[id] || Promise.resolve();
     var p = REMQ[id] = q.catch(function () {}).then(function () { return realRemId(id); }).then(function (rid) {
@@ -1999,15 +2075,26 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
         // the Google side is older and can't change the text yet: save the new one, then drop the old one
         return call('apiAddReminder', title, iso).then(function (list) {
           var nw = (list || []).filter(function (r) { return r.text === title && Math.abs(new Date(r.due) - new Date(iso)) < 60000 && r.id !== rid; }).pop();
-          return call('apiReminderDrop', rid).then(function () { if (nw) { REMAP[rid] = nw.id; REMTXT[nw.id] = title; } return nw ? nw.id : rid; });
+          // the new one takes over before the old one goes, so both are never on screen together
+          if (nw) {
+            REMTXT[nw.id] = title; remDone[rid] = 1; adoptId(rid, nw.id);
+            if (REMPATCH[id]) { REMPATCH[nw.id] = REMPATCH[id]; delete REMPATCH[id]; }
+          }
+          return call('apiReminderDrop', rid).then(function () { redrawHome(); return nw ? nw.id : rid; });
         });
       });
     });
     p.then(function () { if (REMQ[id] === p) { delete REMQ[id]; syncHome(); calRefresh(); scheduleAlerts(); } },
-      function (e) { if (REMQ[id] === p) delete REMQ[id]; fail(e); syncHome(); calRefresh(); });
+      function (e) {
+        if (REMQ[id] === p) delete REMQ[id];
+        delete REMPATCH[id]; if (REMAP[id]) delete REMPATCH[REMAP[id]];
+        if (/not found/i.test(e && e.message || '')) toast('That reminder was changed somewhere else. Showing the latest.', { ms: 4000 }); else fail(e);
+        syncHome(); calRefresh();
+      });
     return p;
   }
   function dropReminderNow(id) {
+    id = liveId(id);
     remDone[id] = 1; markHome('rem:' + id, { hide: 1 });
     Object.keys(CHUNKS).forEach(function (k) { if (CHUNKS[k].reminders) CHUNKS[k].reminders = CHUNKS[k].reminders.filter(function (r) { return r.id !== id; }); });
     redrawHome(); if (CAL.open) calRender();
@@ -2031,17 +2118,23 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
   }
   var REMDRAG = false, REMHOLD = false, HOMESKIP = false;
   /** Home waited while a finger was on a reminder: draw it now. */
-  function holdDone() { REMHOLD = false; if (HOMESKIP && !REMDRAG) { HOMESKIP = false; setTimeout(redrawHome, 0); } }
+  var CALSKIP = false, HOLDID = 0;
+  function holdDone() {
+    REMHOLD = false;
+    // a moment later: the tap that follows must still find its card
+    setTimeout(function () { if (REMHOLD || REMDRAG) return; if (HOMESKIP) { HOMESKIP = false; redrawHome(); } if (CALSKIP) { CALSKIP = false; if (CAL.open) calRender(); } }, 350);
+  }
   /**
    * Press and hold, then drag: up for earlier, down for later (5 minutes a step, faster further out).
    * A quick tap opens it for editing. opts: { get(): {id,title,due}, onTap, grid (calendar day view), day }
    */
   function remHold(el, opts) {
-    var mode = null, x0 = 0, y0 = 0, timer = null, moved = false, t0 = 0, tip = null, pid = null, base = null, cur = null, top0 = 0;
+    var mode = null, x0 = 0, y0 = 0, timer = null, moved = false, t0 = 0, tip = null, pid = null, base = null, cur = null, top0 = 0, dragEnd = 0;
     var inGrid = !!opts.grid, STEP = 5 * 60e3;
     function begin() {
       if (!el.isConnected) return;
-      var r = opts.get(); base = new Date(r.due); cur = base; mode = 'drag'; REMDRAG = swiping = true;
+      var r = opts.get(); if (!r || remDone[liveId(r.id)]) return; // it may have got a new id under the finger
+      base = new Date(r.due); cur = base; mode = 'drag'; REMDRAG = swiping = true;
       el.classList.add('rdrag'); document.documentElement.classList.add('remdrag');
       try { el.setPointerCapture(pid); } catch (x) {}
       if (navigator.vibrate) try { navigator.vibrate(12); } catch (x) {}
@@ -2051,7 +2144,7 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
     function steps(dy) { var a = Math.abs(dy), n = a <= 150 ? Math.round(a / 10) : 15 + Math.round((a - 150) / 4); return dy < 0 ? -n : n; }
     el.addEventListener('pointerdown', function (e) {
       if (e.button || (e.target.closest && e.target.closest('.chk,.gc'))) return;
-      pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; moved = false; t0 = Date.now(); mode = null; REMHOLD = true;
+      pid = e.pointerId; x0 = e.clientX; y0 = e.clientY; moved = false; t0 = Date.now(); mode = null; REMHOLD = true; HOLDID++;
       clearTimeout(timer); timer = setTimeout(function () { if (!moved) begin(); }, 380);
     });
     el.addEventListener('pointermove', function (e) {
@@ -2083,10 +2176,9 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
       var wasHold = REMHOLD; REMHOLD = false;
       if (!mode) {
         if (wasHold) holdDone();
-        if (e.type === 'pointerup' && !moved && Date.now() - t0 < 600 && !(e.target.closest && e.target.closest('.chk,.gc'))) opts.onTap();
         return;
       }
-      mode = null; REMDRAG = swiping = false; HOMESKIP = false;
+      mode = null; dragEnd = Date.now(); REMDRAG = swiping = false; HOMESKIP = CALSKIP = false;
       el.classList.remove('rdrag'); document.documentElement.classList.remove('remdrag'); el.style.transform = '';
       if (tip) { tip.remove(); tip = null; }
       var dropOn = inGrid ? dropEl : null; if (inGrid) markDrop(null);
@@ -2100,11 +2192,20 @@ html.remdrag,html.remdrag body{overscroll-behavior:none}
     }
     el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
     el.addEventListener('lostpointercapture', function (e) { if (mode) end({ type: 'pointerup', target: el }); });
-    el.addEventListener('click', function (e) { e.stopPropagation(); });
+    // opened by the click itself: opening on finger-up let that same tap land on the dark backdrop and close the sheet again
+    el.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (e.target.closest && e.target.closest('.chk,.gc')) return;
+      if (moved || Date.now() - dragEnd < 500) return;
+      opts.onTap();
+    });
   }
   // a drag that lost its finger (the page redrew, a call came in…) must not leave its bubble behind
-  function dragSweep() { if (!REMDRAG) { [].forEach.call(document.querySelectorAll('.dragtip'), function (t) { if (!document.querySelector('.gev.drag')) t.remove(); }); document.documentElement.classList.remove('remdrag'); } }
-  ['pointerup', 'touchend', 'touchcancel', 'visibilitychange'].forEach(function (ev) { document.addEventListener(ev, function () { setTimeout(dragSweep, 120); }, true); });
+  function dragSweep(id) {
+    if (id === HOLDID && REMDRAG && !document.querySelector('.rdrag')) REMDRAG = swiping = false;
+    if (id === HOLDID && REMHOLD) holdDone();
+    if (!REMDRAG) { [].forEach.call(document.querySelectorAll('.dragtip'), function (t) { if (!document.querySelector('.gev.drag')) t.remove(); }); document.documentElement.classList.remove('remdrag'); } }
+  ['pointerup', 'touchend', 'touchcancel', 'visibilitychange'].forEach(function (ev) { document.addEventListener(ev, function () { var id = HOLDID; setTimeout(function () { dragSweep(id); }, 120); }, true); });
 
   /** The card crumbles into dust that drifts away, left to right. */
   // Finished card: a quick pop and fade, then the gap closes. Cheap enough to feel instant on a phone.
@@ -3025,6 +3126,15 @@ function apiParseSpoken(text) {
     closeSheet(); addReminderNow(title, due);
   };
   /** Shows the reminder at once; the server saves it in the background. */
+  /** Google answered with the real id: everything done under the stand-in id moves over to it. */
+  function adoptId(tmp, id) {
+    if (tmp === id) return;
+    REMAP[tmp] = id;
+    if (REMPATCH[tmp]) { REMPATCH[id] = REMPATCH[tmp]; delete REMPATCH[tmp]; }
+    if (remDone[tmp] && String(tmp).indexOf('tmp:') === 0) remDone[id] = 1;
+    if (MARK['rem:' + tmp]) MARK['rem:' + id] = MARK['rem:' + tmp];
+    if (REMQ[tmp]) { var q = REMQ[tmp]; REMQ[id] = q; var off = function () { if (REMQ[id] === q) delete REMQ[id]; }; q.then(off, off); }
+  }
   function addReminderNow(title, due) {
     title = String(title || '').trim(); var iso = due.toISOString();
     var pend = { t: Date.now(), b: { type: 'reminder', id: 'tmp:' + Date.now(), title: title, start: iso, missed: due < new Date() } };
@@ -3033,7 +3143,7 @@ function apiParseSpoken(text) {
     pend.p = call('apiAddReminder', title, iso).then(function (list) {
       var low = title.toLowerCase(), m = (list || []).filter(function (r) { return r.text === title && Math.abs(new Date(r.due) - due) < 60000; }).pop()
         || (list || []).filter(function (r) { return String(r.text).trim().toLowerCase() === low; }).sort(function (a, b) { return Math.abs(new Date(a.due) - due) - Math.abs(new Date(b.due) - due); })[0];
-      if (m) pend.b.id = m.id;
+      if (m) { adoptId(pend.b.id, m.id); pend.b.id = m.id; pend.t = Date.now(); }
       syncHome(); scheduleAlerts(); calRefresh(); if (current !== 'home' && loaders[current]) loaders[current]();
       return pend.b.id;
     }, function (e) { PEND = PEND.filter(function (x) { return x !== pend; }); redrawHome(); fail(e); throw e; });
@@ -3652,8 +3762,9 @@ function apiParseSpoken(text) {
     for (var i = 0; i < ks.length; i++) if (!CHUNKS[ks[i]]) return null;
     ks.forEach(function (k) {
       CHUNKS[k].events.forEach(function (e) { if (evGone(e)) return; if (!ev[e.key] && new Date(e.start) < r[1] && new Date(e.end) > r[0]) { ev[e.key] = 1; out.events.push(e); } });
-      CHUNKS[k].reminders.forEach(function (x) { var d = new Date(x.due); if (!rem[x.id] && d >= r[0] && d < r[1]) { rem[x.id] = 1; out.reminders.push(x); } });
+      CHUNKS[k].reminders.forEach(function (x) { if (REMPATCH[x.id]) return; var d = new Date(x.due); if (!rem[x.id] && d >= r[0] && d < r[1]) { rem[x.id] = 1; out.reminders.push(x); } });
     });
+    Object.keys(REMPATCH).forEach(function (id) { var q = REMPATCH[id], d = new Date(q.start); if (!rem[id] && !remDone[id] && d >= r[0] && d < r[1]) { rem[id] = 1; out.reminders.push({ id: id, text: q.title, due: q.start }); } });
     out.events.sort(function (a, b) { return a.start < b.start ? -1 : a.start > b.start ? 1 : 0; });
     return out;
   }
@@ -3704,6 +3815,7 @@ function apiParseSpoken(text) {
     }, { passive: true });
   })();
   function calRender() {
+    if (REMHOLD || REMDRAG) { CALSKIP = true; return; }
     [].forEach.call(document.querySelectorAll('#cal-mode button'), function (b) { b.classList.toggle('on', b.dataset.m === CAL.mode); });
     var d = CAL.date;
     $('cal-title').textContent = d.toLocaleDateString(LOC, { month: window.innerWidth < 360 ? 'short' : 'long', year: 'numeric' });
@@ -3711,6 +3823,7 @@ function apiParseSpoken(text) {
     var slideDir = calSlideDir(); if (x) { draw(x); lastDrawn = sig + JSON.stringify(x); calSlide(slideDir); } else { $('cal-body').innerHTML = '<div class="skel" style="height:300px"></div>'; lastDrawn = ''; }
     calEnsure(ks).then(function () {
       if (!CAL.open || CAL.mode + CAL.date.toDateString() !== sig) return;
+      if (REMHOLD || REMDRAG) { CALSKIP = true; return; }
       var y = calData(r); if (!y) return;
       var now = sig + JSON.stringify(y); if (now === lastDrawn) return; // nothing changed: don't redraw
       if (CAL.mode === 'day' && $('dgrid')) CAL.keepScroll = $('dgrid').scrollTop;
@@ -4303,9 +4416,18 @@ function apiParseSpoken(text) {
   // ---------- start ----------
   scheduleAlerts();
   homeDays = cache.days || {};
-  if (cache.home) showHome(cache.home);
+  if (cache.home) showHome(cache.home); else if (homeDays[dKey(new Date())]) showHome(homeDays[dKey(new Date())]);
   if (cache.life) { LIFE = cache.life; lifeRender(); }
+  replayOutbox();
+  // Today first, on its own (quick); the rest of the week, Focus and notes come with the full start-up answer.
+  var bootDone = false;
+  fresh('apiHome', '').then(function (h) {
+    if (bootDone || !h || !h.blocks) return;
+    homeDays[dKey(new Date())] = h; remember('home', h);
+    if (current === 'home' && !homeDay) showHome(h);
+  }).catch(function () {});
   fresh('apiBoot').then(function (b) {
+    bootDone = true;
     lifeLoad();
     if (!/"d":"/.test(store('myday_rtc') || '') || JSON.parse(store('myday_rtc')).d !== new Date().toDateString()) setTimeout(function () { call('apiRoutines').then(rtCache).catch(function () {}); }, 2500);
     remember('home', b.home); if (b.week) keepWeek(b.week); remember('now', b.now); remember('notes', b.notes); if (b.inbox) remember('inbox', b.inbox);
