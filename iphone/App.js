@@ -1234,8 +1234,7 @@ function SaySheet({ onClose, onItem, onNote }) {
 }
 
 // ---------- show the panda: plans from a photo ----------
-const SERVER = ''; // the photo reader's address, filled in once it is final
-const serverOf = (set) => set.server || SERVER;
+const SERVER = 'https://myday-panda.mydaypanda.workers.dev'; // the photo reader in server/
 const TYPES = [['event', 'Event'], ['reminder', 'Reminder'], ['note', 'Note']];
 const localDay = (t) => { const d = new Date(t); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
 const PHOTO_ERRORS = {
@@ -1305,7 +1304,6 @@ async function ask(url, options, signal) {
   finally { clearTimeout(t); signal.removeEventListener('abort', end); }
 }
 function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
-  const server = serverOf(set);
   const [step, setStep] = useState('pick'); // pick, allow, reading, check
   const [wish, setWish] = useState(null); // what to do once photo reading is allowed
   const [photo, setPhoto] = useState('');
@@ -1313,24 +1311,12 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
   const [open, setOpen] = useState(null);
   const [example, setExample] = useState(false);
   const [error, setError] = useState('');
-  const [address, setAddress] = useState('');
   const [busy, setBusy] = useState(false);
   const stop = useRef(null);
   if (!stop.current) stop.current = new AbortController();
   useEffect(() => () => stop.current.abort(), []);
   const gone = () => stop.current.signal.aborted;
 
-  async function connect() {
-    const host = address.trim().replace(/^https?:\/\//i, '').replace(/[/?#].*$/, '');
-    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host)) return setError('That does not look like an address. It ends in workers.dev.');
-    setBusy(true); setError('');
-    try {
-      const r = await ask('https://' + host + '/', {}, stop.current.signal);
-      if (!(await r.text()).includes('panda is awake')) throw new Error('other');
-      if (!gone()) { cheer(); onChange({ server: 'https://' + host }); }
-    } catch (e) { if (!gone()) setError('No panda answered there. Check the address, or wait a minute if you have just made it.'); }
-    return gone() ? undefined : setBusy(false);
-  }
   function show(found, isExample) {
     const now = Date.now(), list = fromPhoto(found, now).map((r) => ({ ...r, on: !checkRow(r, items, now)[1] }));
     setExample(isExample); setRows(list); setOpen(null); setError('');
@@ -1350,7 +1336,7 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
       if (!set.device) onChange({ device: phone });
       let answer, status = 0;
       try {
-        const res = await ask(server + '/read', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ photo: small.base64, phone, today: localDay(Date.now()) }) }, stop.current.signal);
+        const res = await ask(SERVER + '/read', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ photo: small.base64, phone, today: localDay(Date.now()) }) }, stop.current.signal);
         status = res.status; answer = await res.json();
       } catch (e) { answer = { error: status ? 'ai' : 'offline' }; }
       if (gone()) return;
@@ -1425,17 +1411,9 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
         <Appear>
           {face(error ? 'worried' : 'happy')}
           <Text style={[s.body, { textAlign: 'center', marginBottom: 16 }]}>Show me a timetable, a letter, a poster or a chat. I will find the plans in it.</Text>
-          {server ? <>
-            {oops}
-            <Btn label="Take a photo" kind="blue" disabled={busy} onPress={() => want(true)} />
-            <View style={{ marginTop: 8, marginBottom: 8 }}><Btn label="Choose a photo" disabled={busy} onPress={() => want(false)} /></View>
-          </> : <>
-            <Text style={s.sec}>Connect the photo reader</Text>
-            <TextInput accessibilityLabel="Photo reader address" style={[s.input, { fontSize: 16 }]} value={address} onChangeText={(t) => { setAddress(t); setError(''); }} placeholder="myday-panda.your-name.workers.dev" placeholderTextColor={C.dim}
-              autoCapitalize="none" autoCorrect={false} keyboardType="url" returnKeyType="go" onSubmitEditing={connect} keyboardAppearance={C.dark ? 'dark' : 'light'} />
-            {oops}
-            <View style={{ marginBottom: 8 }}><Btn label={busy ? 'Looking for the panda…' : 'Connect'} kind="blue" disabled={busy || !address.trim()} onPress={connect} /></View>
-          </>}
+          {oops}
+          <Btn label="Take a photo" kind="blue" disabled={busy} onPress={() => want(true)} />
+          <View style={{ marginTop: 8, marginBottom: 8 }}><Btn label="Choose a photo" disabled={busy} onPress={() => want(false)} /></View>
           <Btn label="Try an example" disabled={busy} onPress={() => show(examplePhoto(Date.now()), true)} />
         </Appear>
       );
@@ -1541,7 +1519,6 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       <Text style={s.sec}>Your data</Text>
       <Text style={s.hint}>Everything is stored only on this device.{set.photoOk ? ' Photos you show the panda are sent to be read, and My day does not keep them.' : ''}</Text>
       {set.photoOk ? <Row label="Allow photo reading"><Switch accessibilityLabel="Allow photo reading" value trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ photoOk: false })} /></Row> : null}
-      {set.server ? <View style={{ marginBottom: 8 }}><Btn label="Disconnect the photo reader" onPress={() => onChange({ server: '' })} /></View> : null}
       <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
     </>}</Sheet>
   );
@@ -1771,7 +1748,7 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, server: '', device: '', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
+const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, device: '', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
 const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
