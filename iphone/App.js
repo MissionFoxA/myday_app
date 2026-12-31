@@ -125,7 +125,7 @@ const NATIVE = Platform.OS !== 'web';
 const MIN = 60e3;
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const XP = { reminder: 10, event: 20 };
+const XP = { reminder: 10, event: 20, routine: 5 };
 const PER_LEVEL = 200;
 
 // ---------- dates ----------
@@ -964,11 +964,12 @@ async function askToNotify() {
 }
 /** Everything that should still ring, soonest first. iPhones keep at most 64 waiting. */
 function alarmsFor(db, now) {
+  const wake = wakeRings(db, now), room = 60 - wake.length; // an iPhone keeps 64 at most, and waking up goes first
   const out = [];
   expand(db.items, now, addDays(now, 30)).forEach((x) => {
     if (x.done || x.allDay) return;
     const at = x.type === 'event' ? x.at - db.set.lead * MIN : x.at;
-    if (at > now) out.push({ id: x.id, at, kind: x.type, title: x.title, body: x.type === 'event' ? 'Starts at ' + hm(x.at) : 'Reminder · ' + hm(x.at) });
+    if (at > now) out.push({ id: x.id, at, kind: x.type, title: x.title, body: x.type === 'event' ? 'Starts at ' + hm(x.at) : x.type === 'routine' ? 'Next in your morning routine · ' + Math.round((x.end - x.at) / MIN) + ' min' : 'Reminder · ' + hm(x.at) });
   });
   const f = db.focus;
   if (f && f.limit && !f.pausedAt) {
@@ -989,15 +990,19 @@ function alarmsFor(db, now) {
     }
   });
   out.sort((a, b) => a.at - b.at);
-  if (!db.items.some((x) => x.repeat) && out.length <= 60) return out;
+  if (!db.items.some((x) => x.repeat) && out.length <= room) return [...wake, ...out];
   // repeating items never end but the iPhone's list does, so the last one asks to open the app, which refills it
-  const first = out.slice(0, 59), end = first[first.length - 1];
-  return end ? [...first, { id: 'refill', at: end.at + MIN, title: 'Open My day', body: 'So your next reminders can keep ringing.' }] : first;
+  const first = out.slice(0, room - 1), end = first[first.length - 1];
+  return end ? [...wake, ...first, { id: 'refill', at: end.at + MIN, title: 'Open My day', body: 'So your next reminders can keep ringing.' }] : wake;
 }
 if (NATIVE) {
   Notifications.setNotificationCategoryAsync('reminder', [
     { identifier: 'done', buttonTitle: 'Done', options: { opensAppToForeground: false } },
     { identifier: 'snooze', buttonTitle: 'In 15 min', options: { opensAppToForeground: false } },
+  ]).catch(() => {});
+  Notifications.setNotificationCategoryAsync('wake', [
+    { identifier: 'up', buttonTitle: 'I’m up', options: { opensAppToForeground: true } },
+    { identifier: 'nap', buttonTitle: 'Snooze', options: { opensAppToForeground: true } },
   ]).catch(() => {});
 }
 let alarmQueue = Promise.resolve();
@@ -1009,7 +1014,7 @@ function syncAlarms(db) {
     for (const a of alarmsFor(db, Date.now())) {
       await Notifications.scheduleNotificationAsync({
         identifier: a.id,
-        content: { title: a.title, body: a.body, sound: true, data: { item: a.kind ? a.id : '' }, ...(a.kind === 'reminder' ? { categoryIdentifier: 'reminder' } : {}) },
+        content: { title: a.title, body: a.body, sound: true, data: { item: a.kind && a.kind !== 'wake' ? a.id : '', wake: a.kind === 'wake' }, ...(a.kind === 'wake' ? { categoryIdentifier: 'wake' } : a.kind && a.kind !== 'event' ? { categoryIdentifier: 'reminder' } : {}) },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(a.at) },
       });
     }
@@ -1075,9 +1080,11 @@ function Sheet({ title, onClose, action, onAction, left = 'Cancel', children }) 
   const latest = useRef(out);
   latest.current = out;
   const pan = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (e, g) => g.dy > 6 && g.dy > Math.abs(g.dx),
+    onMoveShouldSetPanResponder: (e, g) => g.dy > 4 && g.dy > Math.abs(g.dx),
+    onMoveShouldSetPanResponderCapture: (e, g) => g.dy > 4 && g.dy > Math.abs(g.dx),
+    onPanResponderTerminationRequest: () => false,
     onPanResponderMove: (e, g) => v.setValue(Math.max(0, g.dy)),
-    onPanResponderRelease: (e, g) => { if (g.dy > 110 || g.vy > 0.9) latest.current(); else springTo(v, 0).start(); },
+    onPanResponderRelease: (e, g) => { if (g.dy > 80 || g.vy > 0.5) latest.current(); else springTo(v, 0).start(); },
     onPanResponderTerminate: () => springTo(v, 0).start(),
   })).current;
   return (
@@ -1087,7 +1094,7 @@ function Sheet({ title, onClose, action, onAction, left = 'Cancel', children }) 
           <Pressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={() => out()} />
         </Animated.View>
         <Animated.View style={[s.sheet, { paddingBottom: inset.bottom + 16, maxHeight: '88%', transform: [{ translateY: v }] }]}>
-          <View {...pan.panHandlers}>
+          <View {...pan.panHandlers} collapsable={false} testID="sheet-top" style={{ marginTop: -16, paddingTop: 16, marginHorizontal: -18, paddingHorizontal: 18 }}>
             <View style={s.grab} />
             <View style={s.sheetHead}>
               <Pressable accessibilityRole="button" onPress={() => out()} hitSlop={10} style={{ minWidth: 60 }}><Text style={s.link}>{left}</Text></Pressable>
@@ -1097,7 +1104,7 @@ function Sheet({ title, onClose, action, onAction, left = 'Cancel', children }) 
               </Pressable>
             </View>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled">{children(out)}</ScrollView>
+          <ScrollView keyboardShouldPersistTaps="handled" alwaysBounceVertical scrollEventThrottle={16} onScrollEndDrag={(e) => { if (e.nativeEvent.contentOffset.y < -60) out(); }}>{children(out)}</ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
@@ -1283,14 +1290,6 @@ function rowItem(r) {
   if (r.type === 'reminder') return { ...x, at: r.repeat ? nextTime({ repeat: r.repeat, at }, Date.now()) : at };
   return { ...x, at, end: r.allDay ? addDays(at, 1).getTime() : at + r.len * MIN, allDay: r.allDay, place: r.place };
 }
-function examplePhoto(now) {
-  return [
-    { type: 'event', title: 'Maths', weekday: 1, date: '', start: '08:00', end: '08:45', place: 'Room 12' },
-    { type: 'event', title: 'School trip', weekday: null, date: localDay(addDays(now, 6)), start: '', end: '', place: 'Zoo' },
-    { type: 'reminder', title: 'Bring the signed form', weekday: null, date: localDay(addDays(now, 2)), start: '', end: '', place: '' },
-    { type: 'note', title: 'Class teacher: room 7', weekday: null, date: '', start: '', end: '', place: '' },
-  ];
-}
 async function shrink(asset) {
   const job = ImageManipulator.manipulate(asset.uri), long = Math.max(asset.width, asset.height);
   if (long > 1600) job.resize(asset.width >= asset.height ? { width: 1600 } : { height: 1600 });
@@ -1309,7 +1308,6 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
   const [photo, setPhoto] = useState('');
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(null);
-  const [example, setExample] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const stop = useRef(null);
@@ -1317,9 +1315,9 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
   useEffect(() => () => stop.current.abort(), []);
   const gone = () => stop.current.signal.aborted;
 
-  function show(found, isExample) {
+  function show(found) {
     const now = Date.now(), list = fromPhoto(found, now).map((r) => ({ ...r, on: !checkRow(r, items, now)[1] }));
-    setExample(isExample); setRows(list); setOpen(null); setError('');
+    setRows(list); setOpen(null); setError('');
     if (list.length) { cheer(); setStep('check'); } else { setStep('pick'); setError('I could not find any plans in that photo. Try again closer up, with more light.'); }
   }
   async function take(camera) {
@@ -1340,7 +1338,7 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
         status = res.status; answer = await res.json();
       } catch (e) { answer = { error: status ? 'ai' : 'offline' }; }
       if (gone()) return;
-      if (status === 200 && Array.isArray(answer.items)) show(answer.items, false);
+      if (status === 200 && Array.isArray(answer.items)) show(answer.items);
       else { setStep('pick'); setError(PHOTO_ERRORS[answer.error] || 'The panda could not read it this time. Try once more.'); }
     } catch (e) { if (!gone()) { setStep('pick'); setError('That photo could not be opened. Try another one.'); } }
     finally { if (!gone()) setBusy(false); }
@@ -1375,7 +1373,7 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
       if (step === 'check') {
         return (
           <Appear>
-            <Text style={s.hint}>{example ? 'This is an example, no photo was sent. ' : 'I can misread things, so please check. '}Tap one to change it.</Text>
+            <Text style={s.hint}>I can misread things, so please check. Tap one to change it.</Text>
             {rows.map((r) => {
               const [word] = checkRow(r, items, Date.now()), isOpen = open === r.key;
               return (
@@ -1413,8 +1411,7 @@ function PhotoSheet({ set, items, pal, onChange, onClose, onAdd }) {
           <Text style={[s.body, { textAlign: 'center', marginBottom: 16 }]}>Show me a timetable, a letter, a poster or a chat. I will find the plans in it.</Text>
           {oops}
           <Btn label="Take a photo" kind="blue" disabled={busy} onPress={() => want(true)} />
-          <View style={{ marginTop: 8, marginBottom: 8 }}><Btn label="Choose a photo" disabled={busy} onPress={() => want(false)} /></View>
-          <Btn label="Try an example" disabled={busy} onPress={() => show(examplePhoto(Date.now()), true)} />
+          <View style={{ marginTop: 8 }}><Btn label="Choose a photo" disabled={busy} onPress={() => want(false)} /></View>
         </Appear>
       );
     }}</Sheet>
@@ -1430,6 +1427,150 @@ function Reading({ photo, face }) {
       {face('happy', { name: n % 2 ? 'nod' : 'munch', key: n })}
       <Text accessibilityLiveRegion="polite" style={s.body}>{READING[Math.min(n, READING.length - 1)]}</Text>
     </Appear>
+  );
+}
+
+// ---------- waking up: alarms and the morning routine ----------
+// Expo Go cannot use Apple's real alarms (AlarmKit), so here an alarm is a row of notifications until "I'm up" is pressed.
+const RING_EVERY = 30e3, HOUR = 60 * MIN;
+const STEP_MINS = [1, 2, 3, 5, 10, 15, 20, 25, 30, 45, 60];
+const minsAt = (day, mins) => new Date(day).setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+const firstRing = (a) => { const t = minsAt(a.from, a.at); return t > a.from ? t : minsAt(addDays(a.from, 1), a.at); };
+/** When this alarm goes off between two moments. An alarm without days rings once. */
+function ringsOf(a, from, to) {
+  if (!a.on) return [];
+  if (!a.days.length) { const t = firstRing(a); return t >= from && t <= to ? [t] : []; }
+  const out = [];
+  for (let d = dayStart(from); d.getTime() <= to; d = addDays(d, 1)) {
+    const t = minsAt(d, a.at);
+    if (a.days.includes(d.getDay()) && t > a.from && t >= from && t <= to) out.push(t);
+  }
+  return out;
+}
+const alarmLive = (a, now) => a.on && (a.days.length > 0 || firstRing(a) > now);
+// up to an hour early counts as up; earlier than that the alarm still rings, to be safe
+const slept = (db, t) => !(db.up.at && !db.up.test && db.up.at > t - HOUR);
+/** The alarm that is going off right now, or 0. */
+function ringing(db, now) {
+  const z = db.snooze, all = db.alarms.flatMap((a) => ringsOf(a, now - 3 * HOUR, now)).filter((t) => slept(db, t) && z.set < t);
+  if (z.at && z.at <= now && z.at > now - 3 * HOUR) all.push(z.at);
+  return all.length ? Math.max(...all) : 0;
+}
+function nextAlarms(db, now) {
+  const all = db.alarms.flatMap((a) => ringsOf(a, now + 1, addDays(now, 8).getTime())).filter((t) => slept(db, t));
+  if (db.snooze.at > now) all.push(db.snooze.at);
+  return [...new Set(all)].sort((a, b) => a - b);
+}
+/** The nearest alarm keeps ringing for 6 minutes. Later ones get two rings each, until opening the app fills them up. */
+function wakeRings(db, now) {
+  const current = ringing(db, now), out = [];
+  [current].filter(Boolean).concat(nextAlarms(db, now).slice(0, 5)).forEach((t, i) => {
+    for (let k = 0; k < (i ? 2 : 12); k++) {
+      const at = t + k * RING_EVERY;
+      if (at > now) out.push({ id: 'wake' + t + '-' + k, at, kind: 'wake', title: k ? 'Still in bed?' : 'Good morning!', body: 'It is ' + hm(at) + '. Tap when you are up.' });
+    }
+  });
+  return out;
+}
+/** What changes when you get up: the alarm stops and the routine starts from this minute. */
+function getUp(d, now) {
+  const test = !!d.snooze.test, today = d.items.filter((x) => x.type === 'routine' && sameDay(x.at, now)), keep = today.some((x) => x.done);
+  let at = now;
+  const steps = keep ? [] : d.routine.filter((r) => r.title.trim()).map((r) => { const x = { id: newId(), type: 'routine', title: r.title.trim(), at, end: at + r.min * MIN }; at = x.end; return x; });
+  return {
+    ...d, up: { at: now, test }, snooze: { at: 0, set: 0 },
+    alarms: test ? d.alarms : d.alarms.map((a) => (a.on && !a.days.length && firstRing(a) <= now + HOUR ? { ...a, on: false } : a)),
+    items: d.items.filter((x) => x.type !== 'routine' || (keep && today.includes(x))).concat(steps),
+  };
+}
+const alarmWords = (a, now) => {
+  if (!alarmLive(a, now)) return 'Off';
+  if (!a.days.length) return 'Once, ' + dayLabel(firstRing(a)).toLowerCase();
+  const k = [...a.days].sort().join('');
+  return k === '0123456' ? 'Every day' : k === '12345' ? 'Weekdays' : k === '06' ? 'Weekends' : [1, 2, 3, 4, 5, 6, 0].filter((x) => a.days.includes(x)).map((x) => DAY_NAMES[x]).join(', ');
+};
+function WakeSheet({ db, now, onChange, onTest, onClose }) {
+  const [allowed, setAllowed] = useState(true);
+  const [text, setText] = useState('');
+  const look = () => { if (NATIVE) Notifications.getPermissionsAsync().then((p) => setAllowed(p.granted)).catch(() => {}); };
+  useEffect(() => { look(); const a = AppState.addEventListener('change', (st) => { if (st === 'active') look(); }); return () => a.remove(); }, []);
+  const allow = async () => { const ok = await askToNotify().catch(() => false); setAllowed(ok); return ok; };
+  const setAlarm = (id, p) => { onChange((d) => ({ alarms: d.alarms.map((a) => (a.id === id ? { ...a, ...p, from: Date.now() } : a)) })); if (p.on) allow().then((ok) => { if (ok) onChange(() => ({})); }); };
+  const addAlarm = () => { buzz(); smooth(); onChange((d) => ({ alarms: [...d.alarms, { id: newId(), at: 7 * 60, days: d.alarms.length ? [] : [1, 2, 3, 4, 5], on: true, from: Date.now() }] })); allow().then((ok) => { if (ok) onChange(() => ({})); }); };
+  const setStep = (id, p) => onChange((d) => ({ routine: d.routine.map((r) => (r.id === id ? { ...r, ...p } : r)) }));
+  const more = (r, way) => { buzz(); const i = STEP_MINS.indexOf(r.min); setStep(r.id, { min: STEP_MINS[Math.max(0, Math.min(STEP_MINS.length - 1, i + way))] }); };
+  const lift = (i) => { buzz(); smooth(); onChange((d) => { const l = [...d.routine]; [l[i - 1], l[i]] = [l[i], l[i - 1]]; return { routine: l }; }); };
+  const addStep = () => { if (!text.trim()) return; smooth(); const r = { id: newId(), title: text.trim(), min: 5 }; onChange((d) => ({ routine: [...d.routine, r] })); setText(''); };
+  const total = db.routine.reduce((n, r) => n + r.min, 0), next = nextAlarms(db, now)[0], upToday = db.up.at && sameDay(db.up.at, now);
+  return (
+    <Sheet title="Wake up" left="Close" onClose={onClose}>{(out) => <>
+      {!allowed ? <View style={{ marginBottom: 12 }}><Text style={[s.hint, { color: C.red }]}>Notifications are off, so no alarm can ring.</Text><Btn label="Turn on notifications" kind="blue" onPress={() => allow().then((ok) => { if (ok) onChange(() => ({})); else Linking.openSettings().catch(() => {}); })} /></View> : null}
+      {upToday ? <Text style={s.hint}>You got up at {hm(db.up.at)} today.</Text> : null}
+      <Text style={[s.sec, { marginTop: 0 }]}>Alarms</Text>
+      {db.alarms.map((a) => {
+        const live = alarmLive(a, now);
+        return (
+          <View key={a.id} style={[s.card, { backgroundColor: C.raise, padding: 14, marginBottom: 10 }]}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View style={{ flex: 1 }}><Text style={[s.big, { fontSize: 30, marginVertical: 0, opacity: live ? 1 : 0.5 }]}>{hm(minsAt(now, a.at))}</Text><Text style={s.dim}>{alarmWords(a, now)}</Text></View>
+              {NATIVE ? <When label="Alarm time" mode="time" value={minsAt(now, a.at)} onPick={(t) => { const d = new Date(t); setAlarm(a.id, { at: d.getHours() * 60 + d.getMinutes(), on: true }); }} /> : null}
+              <Switch accessibilityLabel={'Alarm ' + hm(minsAt(now, a.at))} value={live} onValueChange={(on) => setAlarm(a.id, { on })} trackColor={{ true: C.green, false: C.track }} />
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 12 }}>
+              {[1, 2, 3, 4, 5, 6, 0].map((d) => {
+                const on = a.days.includes(d);
+                return <Press key={d} box={{ flex: 1 }} accessibilityLabel={dayLabelFull(addDays(monday(now), (d + 6) % 7))} accessibilityState={{ selected: on }} onPress={() => { buzz(); setAlarm(a.id, { days: on ? a.days.filter((x) => x !== d) : [...a.days, d], on: true }); }}
+                  style={{ height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? C.blue : C.sheet }}><Text style={{ color: on ? C.onBlue : C.text, fontSize: 14, fontWeight: '600' }}>{DAY_NAMES[d][0]}</Text></Press>;
+              })}
+              <IconBtn name="trash-outline" label="Delete alarm" color={C.red} onPress={() => { buzz(); smooth(); onChange((d) => ({ alarms: d.alarms.filter((x) => x.id !== a.id) })); }} />
+            </View>
+          </View>
+        );
+      })}
+      <Btn label="Add alarm" kind={db.alarms.length ? 'grey' : 'blue'} onPress={addAlarm} />
+      <Text style={[s.hint, { marginTop: 10 }]}>In this test version an alarm is a row of notifications for 6 minutes. It stays quiet if the iPhone is on silent or in a Sleep Focus, so keep your Clock alarm too.</Text>
+      <Btn label="Try it: ring in 1 minute" onPress={async () => { if (NATIVE && !(await allow())) return; out(onTest); }} />
+      <Text style={[s.sec, { marginTop: 18 }]}>Snooze</Text>
+      <View style={s.wrap}>{[5, 9, 15].map((m) => <Chip key={m} label={m + ' min'} on={db.nap === m} onPress={() => onChange(() => ({ nap: m }))} />)}</View>
+      <Text style={[s.sec, { marginTop: 0 }]}>Morning routine</Text>
+      <Text style={s.hint}>{db.routine.length ? 'Starts the minute you press “I’m up” and takes ' + total + ' min.' + (next ? ' Up at ' + hm(next) + ' means ready at ' + hm(next + total * MIN) + '.' : '') : 'Add the small things you do every morning.'}</Text>
+      {db.routine.map((r, i) => (
+        <View key={r.id} style={[s.card, { backgroundColor: C.raise, paddingLeft: 14, paddingRight: 4, paddingVertical: 4, marginBottom: 8 }]}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <TextInput accessibilityLabel={"Step " + (i + 1)} style={{ flex: 1, minWidth: 0, color: C.text, fontSize: 16, fontWeight: '600', paddingVertical: 8 }} value={r.title} onChangeText={(title) => setStep(r.id, { title })} keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={80} />
+            {i ? <IconBtn name="arrow-up" label={'Move ' + r.title + ' up'} onPress={() => lift(i)} /> : null}
+            <IconBtn name="close" label={'Remove ' + r.title} color={C.red} onPress={() => { buzz(); smooth(); onChange((d) => ({ routine: d.routine.filter((x) => x.id !== r.id) })); }} />
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Text style={[s.dim, { flex: 1 }]}>{r.min} min</Text>
+            <IconBtn name="remove" label={'Shorter ' + r.title} onPress={() => more(r, -1)} /><IconBtn name="add" label={'Longer ' + r.title} onPress={() => more(r, 1)} />
+          </View>
+        </View>
+      ))}
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <TextInput accessibilityLabel="New step" style={[s.input, { flex: 1, minWidth: 0, fontSize: 16 }]} value={text} onChangeText={setText} onSubmitEditing={addStep} placeholder="Feed the cat" placeholderTextColor={C.dim} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={80} />
+        <Btn label="Add step" onPress={addStep} disabled={!text.trim()} />
+      </View>
+    </>}</Sheet>
+  );
+}
+/** Covers the app while an alarm is going off. */
+function WakeScreen({ db, now, look, pal, onUp, onSnooze }) {
+  const inset = useSafeAreaInsets(), today = onDate(db.items, now).filter((x) => !x.done && x.type !== 'routine'), first = today.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
+  return (
+    <View accessibilityViewIsModal style={[StyleSheet.absoluteFill, { backgroundColor: C.bg }]}>
+      <LinearGradient colors={C.glow} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <Backdrop look={look} on={db.set.alive} />
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingTop: inset.top, paddingBottom: inset.bottom + 24 }}>
+        <Text style={[s.clock, { fontSize: 76 }]}>{hm(now)}</Text>
+        <Text style={[s.body, { textAlign: 'center', marginBottom: 28 }]}>{(db.set.name.trim() ? 'Good morning, ' + db.set.name.trim() + '!' : 'Good morning!') + (first ? ' First today: ' + first.title + ' at ' + hm(first.at) + '.' : '')}</Text>
+        <Panda label="Sleepy panda" size={130} mood="sleepy" skin={pal.skin} wear={pal.wear} />
+        <View style={{ alignSelf: 'stretch', maxWidth: 420, width: '100%', marginHorizontal: 'auto', marginTop: 40, gap: 10 }}>
+          <Press accessibilityLabel="I'm up" onPress={onUp} style={[s.btn, { minHeight: 64, borderRadius: 32, backgroundColor: C.blue }]}><Text style={[s.btnT, { color: C.onBlue, fontSize: 20 }]}>I’m up</Text></Press>
+          <Btn air label={'Snooze ' + db.nap + ' min'} onPress={onSnooze} />
+        </View>
+      </View>
+    </View>
   );
 }
 
@@ -1530,7 +1671,7 @@ function ItemCard({ x, now, onToggle, onOpen, onFix }) {
   const live = x.type === 'event' && !x.allDay && !x.done && x.at <= now && x.end > now;
   const over = x.type === 'event' && x.end <= now;
   const sub = x.done ? 'Done' : late ? 'Missed, you can still finish it' : x.type === 'event'
-    ? [x.allDay ? '' : live ? 'Now, until ' + hm(x.end) : 'Until ' + hm(x.end), x.place].filter(Boolean).join(' · ') : 'Reminder · +' + XP.reminder + ' XP';
+    ? [x.allDay ? '' : live ? 'Now, until ' + hm(x.end) : 'Until ' + hm(x.end), x.place].filter(Boolean).join(' · ') : x.type === 'routine' ? 'Morning routine · ' + Math.round((x.end - x.at) / MIN) + ' min · +' + XP.routine + ' XP' : 'Reminder · +' + XP.reminder + ' XP';
   return (
     <View style={s.line}>
       <Text style={s.time}>{x.allDay ? 'All day' : hm(x.at)}</Text>
@@ -1538,7 +1679,7 @@ function ItemCard({ x, now, onToggle, onOpen, onFix }) {
         style={[s.card, s.item, late && { borderColor: C.orange, borderWidth: 2 }, live && { borderColor: C.blue, borderWidth: 2 }, (x.done || over) && { opacity: 0.5 }]}>
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!x.done }} accessibilityLabel={(x.done ? 'Undo ' : 'Finish ') + x.title} hitSlop={10} onPress={() => onToggle(x)}
         >
-          <Pop on={!!x.done} style={[s.check, { borderColor: x.done ? C.green : x.type === 'event' ? C.blue : C.red }, x.done && { backgroundColor: C.green }]}>
+          <Pop on={!!x.done} style={[s.check, { borderColor: x.done ? C.green : x.type === 'event' ? C.blue : x.type === 'routine' ? C.gold : C.red }, x.done && { backgroundColor: C.green }]}>
             {x.done ? <Ionicons name="checkmark" size={16} color={C.dark ? '#000000' : '#ffffff'} /> : null}
           </Pop>
         </Pressable>
@@ -1570,12 +1711,13 @@ function DayList({ db, day, now, ...rest }) {
 
 // ---------- screens ----------
 function moodOf(db, now) {
-  const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type === 'reminder' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
+  const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type !== 'event' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
   return lateOnes(db.items, now).length ? 'worried' : done && !open ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
 }
-function Home({ db, now, day, setDay, go, options, pal, ...rest }) {
+function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, ...rest }) {
+  const hrs = new Date(now).getHours(), bed = db.routine.length && hrs >= 4 && hrs < 12 && !(db.up.at && sameDay(db.up.at, now)) && (db.alarms.length || db.up.at), alarm = nextAlarms(db, now)[0];
   const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
-  const open = today.filter((x) => !x.done && (x.type === 'reminder' || x.end > now));
+  const open = today.filter((x) => !x.done && (x.type !== 'event' || x.end > now));
   const missed = lateOnes(db.items, now);
   const older = missed.filter((x) => !sameDay(x.at, now)).sort((a, b) => a.at - b.at);
   const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
@@ -1615,11 +1757,19 @@ function Home({ db, now, day, setDay, go, options, pal, ...rest }) {
         <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || say}</Text></View></View>
       ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
       {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
+      {sameDay(day, now) && bed ? (
+        <View style={[s.card, s.item, { marginBottom: 14 }]}><Ionicons name="sunny" size={24} color={C.gold} />
+          <View style={{ flex: 1 }}><Text style={s.itemT}>Morning routine</Text><Text style={s.dim}>{db.routine.length} steps start when you get up</Text></View><Btn label="I’m up" kind="blue" onPress={onUp} /></View>
+      ) : null}
       <DayList db={db} day={day} now={now} {...rest} />
+      {sameDay(day, now) ? (
+        <Press accessibilityLabel="Wake-up alarm" onPress={onWake} style={[s.card, s.item, { marginTop: 6 }]}><Ionicons name="alarm-outline" size={22} color={C.gold} />
+          <Text style={[s.body, { flex: 1 }]}>{alarm ? (db.snooze.at === alarm ? 'Rings again at ' : 'Alarm ' + dayLabel(alarm).toLowerCase() + ' at ') + hm(alarm) : 'Set a wake-up alarm'}</Text><Ionicons name="chevron-forward" size={18} color={C.dim} /></Press>
+      ) : null}
     </>
   );
 }
-function Calendar({ db, now, day, setDay, ...rest }) {
+function Calendar({ db, now, day, setDay, onUp, onWake, ...rest }) {
   const d = new Date(day), first = new Date(d.getFullYear(), d.getMonth(), 1), from = monday(first);
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0), weeks = Math.round((monday(last) - from) / (7 * 24 * 60 * MIN)) + 1;
   const span = useMemo(() => expand(db.items, from, addDays(from, weeks * 7)), [db.items, from.getTime(), weeks]);
@@ -1684,7 +1834,7 @@ function Focus({ db, now, start, change, end }) {
   );
   if (!f) {
     const late = lateOnes(db.items, now);
-    const list = late.concat(onDate(db.items, now).filter((x) => !x.done && !late.some((y) => y.id === x.id) && (x.type === 'reminder' || x.end > now))).sort((a, b) => a.at - b.at);
+    const list = late.concat(onDate(db.items, now).filter((x) => !x.done && !late.some((y) => y.id === x.id) && (x.type !== 'event' || x.end > now))).sort((a, b) => a.at - b.at);
     const log = db.log.day === new Date(now).toDateString() ? db.log : null;
     const go = () => { if (own.trim()) { start({ title: own.trim() }); setOwn(''); } };
     return (
@@ -1696,7 +1846,7 @@ function Focus({ db, now, start, change, end }) {
           <Appear key={x.id} i={i}><Press onPress={() => start({ title: x.title, item: x.id })} style={[s.card, s.note, i === 0 && { backgroundColor: C.blue }]}>
             {i === 0 ? <Text style={[s.dim, { color: C.onBlue }]}>Start with this</Text> : null}
             <Text style={[i === 0 ? s.big : s.itemT, i === 0 && { color: C.onBlue }]}>{x.title}</Text>
-            <Text style={[s.dim, i === 0 && { color: C.onBlue }]}>{x.type === 'event' ? 'Event' : x.at < now ? 'Missed' : 'Reminder'} · {x.allDay ? 'all day' : hm(x.at)}</Text>
+            <Text style={[s.dim, i === 0 && { color: C.onBlue }]}>{x.type === 'event' ? 'Event' : x.type === 'routine' ? 'Morning routine' : x.at < now ? 'Missed' : 'Reminder'} · {x.allDay ? 'all day' : hm(x.at)}</Text>
           </Press></Appear>
         ))}
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
@@ -1749,7 +1899,8 @@ function Focus({ db, now, start, change, end }) {
 
 // ---------- the app ----------
 const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, device: '', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
-const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET };
+const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9,
+  routine: [['Drink a glass of water', 2], ['Wash up and brush teeth', 10], ['Get dressed', 10], ['Have breakfast', 15]].map(([title, min], i) => ({ id: 'r' + i, title, min })) };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
 function Main() {
@@ -1787,18 +1938,19 @@ function Main() {
     return () => a.remove();
   }, []);
   // Done and "In 15 min" pressed on a notification, also when that press is what started the app
-  const ready = !!db, answered = useRef('');
+  const ready = !!db, answered = useRef(''), acts = useRef({});
   useEffect(() => {
     if (!NATIVE || !ready) return undefined;
     const answer = (r) => {
       if (!r) return;
-      const req = r.notification.request, id = (req.content.data || {}).item, stamp = r.actionIdentifier + req.identifier + r.notification.date;
-      if (!id || answered.current === stamp) return;
+      const req = r.notification.request, data = req.content.data || {}, id = data.item, stamp = r.actionIdentifier + req.identifier + r.notification.date;
+      if ((!id && !data.wake) || answered.current === stamp) return;
       answered.current = stamp;
       Notifications.clearLastNotificationResponseAsync().catch(() => {});
+      if (data.wake) { if (r.actionIdentifier === 'up') acts.current.up(); else if (r.actionIdentifier === 'nap') acts.current.nap(); else setNow(Date.now()); return; }
       setDb((d) => {
         if (isDone(d.items, id)) return d;
-        if (r.actionIdentifier === 'done') return { ...d, xp: d.xp + XP.reminder, items: setDone(d.items, id, true) };
+        if (r.actionIdentifier === 'done') return { ...d, xp: d.xp + XP[(d.items.find((x) => x.id === id.split('@')[0]) || { type: 'reminder' }).type], items: setDone(d.items, id, true) };
         return r.actionIdentifier === 'snooze' ? { ...d, items: moveTo(d.items, id, Date.now() + 15 * MIN) } : d;
       });
       setNow(Date.now());
@@ -1807,6 +1959,8 @@ function Main() {
     Notifications.getLastNotificationResponseAsync().then(answer).catch(() => {});
     return () => sub.remove();
   }, [ready]);
+  const todayIs = dayStart(now).getTime(), wasToday = useRef(todayIs);
+  useEffect(() => { const was = wasToday.current; wasToday.current = todayIs; if (was !== todayIs) setDay((d) => (d === was ? todayIs : d)); }, [todayIs]);
   useEffect(() => { springTo(turn, menu ? 1 : 0).start(); }, [menu]);
   // turning the iPad changes the page width: stay on the same tab
   useEffect(() => { if (pager.current) { target.current = tab; pager.current.scrollTo({ x: place(tab) * width, animated: false }); } }, [width]);
@@ -1818,7 +1972,7 @@ function Main() {
     return () => clearTimeout(t);
   }, [db]);
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), focusOn && tab === 'focus' ? 1000 : 15000);
+    const t = setInterval(() => setNow(Date.now()), focusOn && tab === 'focus' ? 1000 : 10000);
     const a = AppState.addEventListener('change', (st) => { if (st === 'active') { setNow(Date.now()); setDb((d) => (d ? { ...d } : d)); } });
     return () => { clearInterval(t); a.remove(); };
   }, [focusOn, tab]);
@@ -1846,6 +2000,27 @@ function Main() {
   if (broken) return <View style={s.center}><Text style={s.body}>Your saved data could not be opened. Nothing was changed.</Text><Btn label="Try again" kind="blue" onPress={load} /></View>;
   if (!db) return <View style={s.center}><ActivityIndicator color={C.blue} /></View>;
 
+  const putDb = (fn) => setDb((d) => ({ ...d, ...fn(d) }));
+  function iAmUp() {
+    const t = Date.now(), before = { items: db.items, up: db.up, snooze: db.snooze, alarms: db.alarms }, after = getUp(db, t);
+    const cancelled = db.alarms.flatMap((a) => ringsOf(a, t + 1, t + HOUR)).sort((a, b) => a - b)[0], steps = after.items.filter((x) => x.type === 'routine' && sameDay(x.at, t) && !x.done);
+    if (NATIVE) Notifications.dismissAllNotificationsAsync().catch(() => {});
+    cheer(); setNow(t); setMenu(false); setSheet(null);
+    setDb((d) => getUp(d, t));
+    setDay(dayStart(t).getTime()); if (tab !== 'home') go('home');
+    react('wave', 'Good morning!' + (steps.length ? ' First: ' + steps[0].title.toLowerCase() + '.' : ''));
+    setToast({ text: 'Up at ' + hm(t) + (cancelled && !after.up.test ? '. Your ' + hm(cancelled) + ' alarm is off' : ''), undo: () => setDb((d) => ({ ...d, ...before })) });
+  }
+  function nap() {
+    const t = Date.now();
+    buzz(); setNow(t);
+    if (NATIVE) Notifications.dismissAllNotificationsAsync().catch(() => {});
+    setDb((d) => ({ ...d, snooze: { at: t + d.nap * MIN, set: t, test: d.snooze.test } }));
+    setToast({ text: 'Snoozed until ' + hm(t + db.nap * MIN) });
+  }
+  const rings = () => ringing(db, Date.now());
+  acts.current = { up: () => (rings() ? iAmUp() : setNow(Date.now())), nap: () => (rings() ? nap() : setNow(Date.now())) };
+  const alarmNow = ringing(db, now);
   const go = (t) => {
     buzz(); setNow(Date.now()); setMenu(false);
     if (t === tab) return;
@@ -1868,6 +2043,7 @@ function Main() {
     setMenu(false);
     if (type === 'note') return setSheet({ note: {} });
     if (type === 'say') return setSheet({ say: true });
+    if (type === 'wake') return setSheet({ wake: true });
     if (type === 'photo') return setSheet({ photo: true });
     const hour = quickTimes()[0][1], h = new Date(hour);
     const other = !sameDay(day, Date.now()) && day > Date.now() && tab !== 'focus';
@@ -1963,7 +2139,7 @@ function Main() {
   const tabW = (width - 36) / TABS.length;
   const pal = { mood: moodOf(db, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
   const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
-  const list = { onToggle: toggle, onFix: fix, onOpen: (x) => setSheet({ item: x }) };
+  const list = { onToggle: toggle, onFix: fix, onOpen: (x) => setSheet(x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
@@ -1985,8 +2161,8 @@ function Main() {
       </Animated.ScrollView>
       {menu ? <Pressable accessibilityLabel="Close menu" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0' }]} onPress={() => setMenu(false)} /> : null}
       {menu ? (
-        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['photo', 'Show the panda', 'camera-outline'], ['say', 'Say it', 'mic-outline'], ['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline']].map(([k, l, i], n) => (
-          <Appear key={k} i={4 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
+        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['photo', 'Show the panda', 'camera-outline'], ['say', 'Say it', 'mic-outline'], ['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline'], ['wake', 'Wake-up alarm', 'sunny-outline']].map(([k, l, i], n) => (
+          <Appear key={k} i={5 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
         ))}</View>
       ) : null}
       {toast ? (
@@ -2011,6 +2187,8 @@ function Main() {
       {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={removeItem} /> : null}
       {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(n) => remove('notes', n)} onSave={saveNote} /> : null}
       {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
+      {alarmNow ? <WakeScreen db={db} now={now} look={theme} pal={pal} onUp={iAmUp} onSnooze={nap} /> : null}
+      {sheet && sheet.wake ? <WakeSheet db={db} now={now} onChange={putDb} onClose={() => setSheet(null)} onTest={() => { const t = Date.now(); setDb((d) => ({ ...d, snooze: { at: t + MIN, set: t, test: true } })); setToast({ text: 'Rings at ' + hm(t + MIN) + '. Lock your iPhone to try it.' }); }} /> : null}
       {sheet && sheet.photo ? <PhotoSheet set={db.set} items={db.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
       {sheet && sheet.wardrobe ? <WardrobeSheet set={db.set} xp={db.xp} mood={pal.mood} now={now} onChange={setOption} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.options ? <OptionsSheet set={db.set} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); setToast({ text: 'Everything was erased.' }); }} /> : null}
