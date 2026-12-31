@@ -5,18 +5,24 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar,
-  StyleSheet, Switch, Text, TextInput, View,
+  AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Keyboard, KeyboardAvoidingView, LayoutAnimation, Linking, Modal,
+  PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, useColorScheme, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, SvgXml } from 'react-native-svg';
 
-const C = {
-  bg: '#05060c', card: '#17181f', raise: '#2c2c31', line: '#ffffff14', text: '#ffffff', dim: '#9a9aa3',
-  blue: '#0a84ff', orange: '#ff9f0a', red: '#ff453a', green: '#30d158', violet: '#bf5af2',
+const DARK = {
+  dark: true, bg: '#05060c', glow: ['#07123d', '#05060c', '#05060c', '#1d0b33'], card: '#17181f', raise: '#2c2c31', sheet: '#1b1c22', bar: '#1a1b21f5', on: '#ffffff1a',
+  line: '#ffffff14', track: '#ffffff20', text: '#ffffff', dim: '#9a9aa3', blue: '#0a84ff', orange: '#ff9f0a', red: '#ff453a', green: '#30d158', violet: '#bf5af2',
 };
+const LIGHT = {
+  dark: false, bg: '#eef0f7', glow: ['#d5e0ff', '#eef0f7', '#eef0f7', '#ecdcff'], card: '#ffffff', raise: '#e3e4ec', sheet: '#ffffff', bar: '#fffffff5', on: '#0000000f',
+  line: '#3c3c5a1f', track: '#3c3c5a26', text: '#111116', dim: '#5f606b', blue: '#0071eb', orange: '#ff9500', red: '#d92d20', green: '#28a745', violet: '#9333c9',
+};
+// The look can change while the app runs: Main picks the colours before it draws anything else.
+let C = DARK, s = null;
 const KEY = 'myday-iphone-v1';
 const NATIVE = Platform.OS !== 'web';
 const MIN = 60e3;
@@ -464,6 +470,9 @@ function apiParseSpoken(text) {
 
     return apiParseSpoken;
   })();
+function noteText(text) {
+  try { const p = LocalParse(text); return p.type === 'note' ? p.text : text; } catch (e) { return text; }
+}
 function readTime(text) {
   try {
     const p = LocalParse(text);
@@ -528,12 +537,56 @@ function panda(expr) {
       mouth + extra + '</svg>';
   }
 function Panda({ mood, size = 56 }) {
-  return <SvgXml xml={panda(mood).replace(/ aria-hidden="true"/, '')} width={size} height={size} />;
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (still) return undefined;
+    const go = (toValue) => Animated.timing(v, { toValue, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: true });
+    const t = Animated.loop(Animated.sequence([go(1), go(0)]));
+    t.start();
+    return () => t.stop();
+  }, []);
+  const move = [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }) }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-3deg'] }) }];
+  return <Pop on={mood}><Animated.View style={{ transform: move }}><SvgXml xml={panda(mood).replace(/ aria-hidden="true"/, '')} width={size} height={size} /></Animated.View></Pop>;
+}
+
+// ---------- movement ----------
+let still = false; // the iPhone's "Reduce Motion" setting
+const ms = (n) => (still ? 0 : n);
+const slideTo = (v, toValue, duration = 220) => Animated.timing(v, { toValue, duration: ms(duration), easing: Easing.out(Easing.cubic), useNativeDriver: true });
+const springTo = (v, toValue) => (still ? slideTo(v, toValue) : Animated.spring(v, { toValue, speed: 16, bounciness: 9, useNativeDriver: true }));
+// Never call this while a sheet is closing: iOS can leave the sheet's window behind.
+const smooth = () => { if (NATIVE && !still) LayoutAnimation.configureNext(LayoutAnimation.create(240, 'easeInEaseOut', 'opacity')); };
+/** Fades and slides in when it first shows; `i` makes a list arrive one after another. */
+function Appear({ i = 0, children, style }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => { const t = Animated.sequence([Animated.delay(ms(Math.min(i, 8) * 45)), slideTo(v, 1, 280)]); t.start(); return () => t.stop(); }, []);
+  return <Animated.View style={[style, { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [14, 0] }) }] }]}>{children}</Animated.View>;
+}
+/** A button that shrinks a little under the finger. */
+function Press({ style, children, disabled, onPress, box, ...rest }) {
+  const v = useRef(new Animated.Value(1)).current;
+  return (
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={box} onPressIn={() => slideTo(v, 0.95, 90).start()} onPressOut={() => springTo(v, 1).start()} {...rest}>
+      <Animated.View style={[style, { transform: [{ scale: v }] }]}>{children}</Animated.View>
+    </Pressable>
+  );
+}
+/** Pops when `on` changes. */
+function Pop({ on, children, style }) {
+  const v = useRef(new Animated.Value(1)).current, first = useRef(true);
+  useEffect(() => { if (first.current) { first.current = false; return; } if (!still) { v.setValue(0.6); springTo(v, 1).start(); } }, [on]);
+  return <Animated.View style={[style, { transform: [{ scale: v }] }]}>{children}</Animated.View>;
+}
+function Bar({ part }) {
+  const v = useRef(new Animated.Value(part)).current;
+  useEffect(() => { Animated.timing(v, { toValue: part, duration: ms(600), easing: Easing.out(Easing.cubic), useNativeDriver: false }).start(); }, [part]);
+  return <View style={s.track}><Animated.View style={[s.fill, { width: v.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }]} /></View>;
 }
 
 // ---------- phone things ----------
-const buzz = () => { if (NATIVE) Haptics.selectionAsync().catch(() => {}); };
-const cheer = () => { if (NATIVE) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}); };
+let vibrate = true;
+const buzz = () => { if (NATIVE && vibrate) Haptics.selectionAsync().catch(() => {}); };
+const cheer = () => { if (NATIVE && vibrate) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}); };
 if (NATIVE) {
   Notifications.setNotificationHandler({
     handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
@@ -550,7 +603,7 @@ function alarmsFor(db, now) {
   const out = [];
   db.items.forEach((x) => {
     if (x.done || x.allDay) return;
-    const at = x.type === 'event' ? x.at - 10 * MIN : x.at;
+    const at = x.type === 'event' ? x.at - db.set.lead * MIN : x.at;
     if (at > now) out.push({ id: x.id, at, title: x.title, body: x.type === 'event' ? 'Starts at ' + hm(x.at) : 'Reminder · ' + hm(x.at) });
   });
   const f = db.focus;
@@ -558,6 +611,19 @@ function alarmsFor(db, now) {
     const at = f.startedAt + f.pausedMs + f.limit;
     if (at > now) out.push({ id: 'focus', at, title: 'Focus time is up', body: f.title });
   }
+  // the next week of briefings and wrap-ups, written from what is planned right now
+  [['brief', db.set.briefAt], ['wrap', db.set.wrapAt]].forEach(([k, mins]) => {
+    if (!db.set[k]) return;
+    for (let i = 0; i < 7; i++) {
+      const day = addDays(now, i), at = new Date(day).setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+      if (at <= now) continue;
+      const about = k === 'brief' ? day : addDays(day, 1);
+      const list = db.items.filter((x) => !x.done && onDay(x, about)).sort((a, b) => a.at - b.at), first = list.find((x) => !x.allDay);
+      const word = k === 'brief' ? 'today' : 'tomorrow';
+      out.push({ id: k + i, at, title: k === 'brief' ? 'Your day' : 'Evening wrap-up',
+        body: list.length ? list.length + (list.length === 1 ? ' thing ' : ' things ') + word + (first ? '. First: ' + first.title + ' at ' + hm(first.at) : '') + '.' : 'Nothing planned ' + word + '.' });
+    }
+  });
   return out.sort((a, b) => a.at - b.at).slice(0, 60);
 }
 let alarmQueue = Promise.resolve();
@@ -600,52 +666,79 @@ function clock(ms) {
 }
 
 // ---------- small building blocks ----------
-function Btn({ label, onPress, kind = 'grey', small, flex, disabled }) {
-  const bg = kind === 'blue' ? C.blue : kind === 'red' ? '#ff453a22' : C.raise;
+function Btn({ label, onPress, kind = 'grey', flex, disabled }) {
+  const bg = kind === 'blue' ? C.blue : kind === 'red' ? C.red + '22' : C.raise;
   return (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-      style={({ pressed }) => [s.btn, small && s.btnSm, flex && { flex: 1 }, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }]}>
-      <Text numberOfLines={1} style={[s.btnT, small && { fontSize: 14 }, kind === 'red' && { color: C.red }]}>{label}</Text>
-    </Pressable>
+    <Press disabled={disabled} onPress={onPress} box={flex && { flex: 1 }} style={[s.btn, { backgroundColor: bg, opacity: disabled ? 0.4 : 1 }]}>
+      <Text numberOfLines={1} style={[s.btnT, { color: kind === 'blue' ? '#fff' : kind === 'red' ? C.red : C.text }]}>{label}</Text>
+    </Press>
   );
 }
 function Chip({ label, on, onPress, color = C.blue }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ selected: !!on }} onPress={onPress} style={[s.chip, on && { backgroundColor: color }]}>
-      <Text style={[s.chipT, on && color === C.orange && { color: '#1c1000' }]}>{label}</Text>
-    </Pressable>
+    <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, on && { backgroundColor: color }]}>
+      <Text style={[s.chipT, on && { color: color === C.orange ? '#1c1000' : '#fff' }]}>{label}</Text>
+    </Press>
   );
 }
 function IconBtn({ name, label, onPress, color = C.blue }) {
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={6} onPress={onPress} style={({ pressed }) => [s.icon, pressed && { opacity: 0.6 }]}>
-      <Ionicons name={name} size={22} color={color} />
-    </Pressable>
-  );
+  return <Press accessibilityLabel={label} hitSlop={6} onPress={onPress} style={s.icon}><Ionicons name={name} size={22} color={color} /></Press>;
 }
 function Head({ title, children }) {
   return <View style={s.head}><Text style={s.h1} numberOfLines={1}>{title}</Text>{children}</View>;
 }
-function Sheet({ title, onClose, action, onAction, children }) {
-  const inset = useSafeAreaInsets();
+/** Slides up, follows the finger down. `onAction` returns what to do once it has closed, or nothing to stay open. */
+function Sheet({ title, onClose, action, onAction, left = 'Cancel', children }) {
+  const inset = useSafeAreaInsets(), { height } = useWindowDimensions();
+  const v = useRef(new Animated.Value(height)).current, leaving = useRef(false);
+  useEffect(() => { (still ? slideTo(v, 0) : Animated.spring(v, { toValue: 0, speed: 14, bounciness: 3, useNativeDriver: true })).start(); }, []);
+  const out = (then) => {
+    if (leaving.current) return;
+    leaving.current = true;
+    Keyboard.dismiss();
+    slideTo(v, height, 230).start(() => { onClose(); if (then) then(); });
+  };
+  const latest = useRef(out);
+  latest.current = out;
+  const pan = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (e, g) => g.dy > 6 && g.dy > Math.abs(g.dx),
+    onPanResponderMove: (e, g) => v.setValue(Math.max(0, g.dy)),
+    onPanResponderRelease: (e, g) => { if (g.dy > 110 || g.vy > 0.9) latest.current(); else springTo(v, 0).start(); },
+    onPanResponderTerminate: () => springTo(v, 0).start(),
+  })).current;
   return (
-    <Modal transparent visible animationType="slide" onRequestClose={onClose}>
+    <Modal transparent visible animationType="none" onRequestClose={() => out()}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end' }}>
-        <Pressable accessibilityLabel="Close" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0' }]} onPress={onClose} />
-        <View style={[s.sheet, { paddingBottom: inset.bottom + 16, maxHeight: '88%' }]}>
-          <View style={s.sheetHead}>
-            <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10}><Text style={s.link}>Cancel</Text></Pressable>
-            <Text style={s.sheetT}>{title}</Text>
-            <Pressable accessibilityRole="button" onPress={onAction} hitSlop={10}><Text style={[s.link, { fontWeight: '700' }]}>{action}</Text></Pressable>
+        <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0', opacity: v.interpolate({ inputRange: [0, height], outputRange: [1, 0], extrapolate: 'clamp' }) }]}>
+          <Pressable accessibilityLabel="Close" style={{ flex: 1 }} onPress={() => out()} />
+        </Animated.View>
+        <Animated.View style={[s.sheet, { paddingBottom: inset.bottom + 16, maxHeight: '88%', transform: [{ translateY: v }] }]}>
+          <View {...pan.panHandlers}>
+            <View style={s.grab} />
+            <View style={s.sheetHead}>
+              <Pressable accessibilityRole="button" onPress={() => out()} hitSlop={10} style={{ minWidth: 60 }}><Text style={s.link}>{left}</Text></Pressable>
+              <Text style={s.sheetT}>{title}</Text>
+              <Pressable accessibilityRole="button" disabled={!action} onPress={() => { const then = onAction(); if (then) out(then); }} hitSlop={10} style={{ minWidth: 60, alignItems: 'flex-end' }}>
+                <Text style={[s.link, { fontWeight: '700' }]}>{action || ''}</Text>
+              </Pressable>
+            </View>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
-        </View>
+          <ScrollView keyboardShouldPersistTaps="handled">{children(out)}</ScrollView>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   );
 }
+function When({ value, onPick, mode = 'datetime', label }) {
+  if (!NATIVE) return <Text style={s.dim}>{mode === 'time' ? hm(value) : dayLabel(value) + ' ' + hm(value)}</Text>;
+  return (
+    <DateTimePicker accessibilityLabel={label} value={new Date(value)} mode={mode} display="compact" themeVariant={C.dark ? 'dark' : 'light'} locale="en_GB"
+      onChange={(e, d) => { if (d) { const x = new Date(d); x.setSeconds(0, 0); onPick(x.getTime()); } }} />
+  );
+}
 
 // ---------- add or change a reminder or event ----------
+const PAST = 'That time has already passed. Pick a later one.';
 function quickTimes() {
   const n = new Date(), hour = new Date(n.getTime() + 60 * MIN);
   hour.setMinutes(Math.ceil(hour.getMinutes() / 5) * 5, 0, 0);
@@ -668,18 +761,18 @@ function ItemSheet({ item, onClose, onSave, onDelete }) {
   const pick = (t) => { setTouched(true); setAt(t); setError(''); };
   function save() {
     const name = (found && found.title ? found.title : title).trim();
-    if (!name) return setError(event ? 'Give the event a name first.' : 'Write what to remind you about first.');
-    if (!event && when <= Date.now() && (isNew || when !== item.at)) return setError('That time has already passed. Pick a later one.');
+    if (!name) { setError(event ? 'Give the event a name first.' : 'Write what to remind you about first.'); return null; }
+    if (!event && when <= Date.now() && (isNew || when !== item.at)) { setError(PAST); return null; }
     const start = allDay && event ? dayStart(when).getTime() : when;
-    onSave({
+    return () => onSave({
       ...item, title: name, at: start,
       ...(event ? { allDay, place: place.trim(), end: allDay ? addDays(start, 1).getTime() : start + len * MIN } : {}),
     });
   }
   return (
-    <Sheet title={(isNew ? 'New ' : 'Edit ') + item.type} action={isNew ? 'Add' : 'Save'} onClose={onClose} onAction={save}>
+    <Sheet title={(isNew ? 'New ' : 'Edit ') + item.type} action={isNew ? 'Add' : 'Save'} onClose={onClose} onAction={save}>{(out) => <>
       <TextInput style={s.input} value={title} onChangeText={(t) => { setTitle(t); setError(''); }} autoFocus={isNew} placeholderTextColor={C.dim}
-        placeholder={event ? 'Football practice Friday 16:00' : 'Call mum tomorrow at 17:00'} returnKeyType="done" onSubmitEditing={save} maxLength={200} />
+        placeholder={event ? 'Football practice Friday 16:00' : 'Call mum tomorrow at 17:00'} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} onSubmitEditing={() => { const then = save(); if (then) out(then); }} maxLength={200} />
       {found ? <Text style={s.hint}>Time found: {dayLabel(found.at)} {hm(found.at)}. Saved as “{found.title}”.</Text> : null}
       {!event ? <View style={s.wrap}>{quickTimes().map(([l, t]) => <Chip key={l} label={l} on={when === t} onPress={() => pick(t)} />)}</View> : null}
       {event ? (
@@ -687,10 +780,7 @@ function ItemSheet({ item, onClose, onSave, onDelete }) {
       ) : null}
       <View style={s.row}>
         <Text style={s.rowT}>When</Text>
-        {NATIVE ? (
-          <DateTimePicker value={new Date(when)} mode={allDay && event ? 'date' : 'datetime'} display="compact" themeVariant="dark" is24Hour locale="en_GB"
-            onChange={(e, d) => { if (d) { const x = new Date(d); x.setSeconds(0, 0); pick(x.getTime()); } }} />
-        ) : <Text style={s.dim}>{dayLabel(when)} {hm(when)}</Text>}
+        <When label="When" value={when} onPick={pick} mode={allDay && event ? 'date' : 'datetime'} />
       </View>
       {event && !allDay ? (
         <View style={s.wrap}>{[...new Set([30, 60, 90, 120, len])].sort((a, b) => a - b).map((m) => (
@@ -699,17 +789,101 @@ function ItemSheet({ item, onClose, onSave, onDelete }) {
       ) : null}
       {event ? <TextInput style={[s.input, { fontSize: 16 }]} value={place} onChangeText={setPlace} placeholder="Place (optional)" placeholderTextColor={C.dim} maxLength={120} /> : null}
       {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
-      {!isNew ? <View style={{ marginTop: 10 }}><Btn label={'Delete ' + item.type} kind="red" onPress={() => onDelete(item)} /></View> : null}
-    </Sheet>
+      {!isNew ? <View style={{ marginTop: 10 }}><Btn label={'Delete ' + item.type} kind="red" onPress={() => out(() => onDelete(item))} /></View> : null}
+    </>}</Sheet>
   );
 }
 function NoteSheet({ note, onClose, onSave, onDelete }) {
   const [text, setText] = useState(note.text || '');
   return (
-    <Sheet title={note.id ? 'Edit note' : 'New note'} action="Save" onClose={onClose} onAction={() => (text.trim() ? onSave({ ...note, text: text.trim() }) : onClose())}>
+    <Sheet title={note.id ? 'Edit note' : 'New note'} action="Save" onClose={onClose} onAction={() => () => { if (text.trim()) onSave({ ...note, text: text.trim() }); }}>{(out) => <>
       <TextInput style={[s.input, { minHeight: 160, fontSize: 17, textAlignVertical: 'top' }]} multiline autoFocus={!note.id} value={text} onChangeText={setText} placeholder="Write anything" placeholderTextColor={C.dim} />
-      {note.id ? <Btn label="Delete note" kind="red" onPress={() => onDelete(note)} /> : null}
-    </Sheet>
+      {note.id ? <Btn label="Delete note" kind="red" onPress={() => out(() => onDelete(note))} /> : null}
+    </>}</Sheet>
+  );
+}
+
+// ---------- say it ----------
+// Expo Go has no speech recognition of its own, so the talking goes through the iPhone keyboard's microphone.
+function SaySheet({ onClose, onItem, onNote }) {
+  const [text, setText] = useState('');
+  const [picked, setPicked] = useState(null);
+  const [error, setError] = useState('');
+  const found = readTime(text), when = picked || (found && found.at), said = ((found && found.title) || text).trim(), name = said.charAt(0).toUpperCase() + said.slice(1);
+  const change = (t) => { setText(t); setError(''); };
+  function item(type) {
+    if (!name) { setError('Say or type something first.'); return null; }
+    if (!when) { setError('I did not hear a time. Pick one below, or save it as a note.'); return null; }
+    if (when <= Date.now()) { setError(PAST); return null; }
+    return () => onItem({ type, title: name, at: when, ...(type === 'event' ? { end: when + 60 * MIN, allDay: false, place: '' } : {}) });
+  }
+  return (
+    <Sheet title="Say it" onClose={onClose}>{(out) => <>
+      <View style={s.sayTip}><View style={s.sayMic}><Ionicons name="mic" size={26} color="#1c1000" /></View>
+        <Text style={[s.body, { flex: 1 }]}>Tap the microphone on your keyboard and talk. I will work out the time.</Text></View>
+      <TextInput style={[s.input, { minHeight: 84, fontSize: 20, textAlignVertical: 'top' }]} multiline autoFocus value={text} onChangeText={change} keyboardAppearance={C.dark ? 'dark' : 'light'}
+        placeholder="Buy bread tomorrow at 9" placeholderTextColor={C.dim} maxLength={500} />
+      {text.trim() ? (
+        <Appear style={[s.card, { padding: 14, marginBottom: 14 }]}>
+          <Text style={s.itemT}>{name}</Text>
+          <Text style={[s.dim, { marginTop: 3 }]}>{when ? dayLabel(when) + ' at ' + hm(when) : 'No time heard yet'}</Text>
+        </Appear>
+      ) : null}
+      {text.trim() ? <View style={s.wrap}>{quickTimes().map(([l, t]) => <Chip key={l} label={l} on={when === t} onPress={() => { setPicked(t); setError(''); }} />)}</View> : null}
+      {when && text.trim() ? <View style={s.row}><Text style={s.rowT}>When</Text><When label="When" value={when} onPick={(t) => { setPicked(t); setError(''); }} /></View> : null}
+      {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
+      <Btn label="Save reminder" kind="blue" onPress={() => { const then = item('reminder'); if (then) out(then); }} />
+      <View style={[s.acts, { marginTop: 8, marginBottom: 0 }]}>
+        <Btn flex label="Save as event" onPress={() => { const then = item('event'); if (then) out(then); }} />
+        <Btn flex label="Save as note" onPress={() => { if (text.trim()) out(() => onNote({ text: noteText(text.trim()) })); else setError('Say or type something first.'); }} />
+      </View>
+    </>}</Sheet>
+  );
+}
+
+// ---------- options ----------
+function Row({ label, children }) { return <View style={s.row}><Text style={[s.rowT, { flex: 1 }]}>{label}</Text>{children}</View>; }
+const LEADS = [[0, 'At the time'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [60, '1 h']];
+function OptionsSheet({ set, onChange, onClose, onErase }) {
+  const [allowed, setAllowed] = useState(null);
+  const [msg, setMsg] = useState('');
+  const look = () => { if (NATIVE) Notifications.getPermissionsAsync().then((p) => setAllowed(p.granted)).catch(() => {}); };
+  useEffect(() => { look(); const a = AppState.addEventListener('change', (st) => { if (st === 'active') look(); }); return () => a.remove(); }, []);
+  const allow = async () => { const ok = await askToNotify().catch(() => false); setAllowed(ok); return ok; };
+  async function turnOn() { if (await allow()) onChange({}); else Linking.openSettings().catch(() => {}); }
+  async function test() {
+    if (!NATIVE || !(await allow())) return setMsg('Notifications are off, so nothing can ring yet.');
+    try {
+      await Notifications.scheduleNotificationAsync({ content: { title: 'My day', body: 'Notifications work.', sound: true }, trigger: { type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds: 5 } });
+      return setMsg('Sent. It arrives in 5 seconds.');
+    } catch (e) { return setMsg('The test could not be sent.'); }
+  }
+  const daily = (k, label) => (
+    <Row label={label}>
+      {set[k] ? <When label={label + ' time'} mode="time" value={new Date().setHours(Math.floor(set[k + 'At'] / 60), set[k + 'At'] % 60, 0, 0)} onPick={(t) => { const d = new Date(t); onChange({ [k + 'At']: d.getHours() * 60 + d.getMinutes() }); }} /> : null}
+      <Switch accessibilityLabel={label} value={set[k]} trackColor={{ true: C.blue }} onValueChange={(on) => { onChange({ [k]: on }); if (on) allow().then((ok) => { if (ok) onChange({}); }).catch(() => {}); }} style={{ marginLeft: 10 }} />
+    </Row>
+  );
+  return (
+    <Sheet title="Options" left="Close" onClose={onClose}>{(out) => <>
+      <Text style={s.sec}>Your name</Text>
+      <TextInput style={[s.input, { fontSize: 17 }]} value={set.name} onChangeText={(name) => onChange({ name })} placeholder="For the greeting" placeholderTextColor={C.dim} keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={30} autoCorrect={false} />
+      <Text style={s.sec}>Look</Text>
+      <View style={s.wrap}>{[['auto', 'Auto'], ['dark', 'Dark'], ['light', 'Light']].map(([k, l]) => <Chip key={k} label={l} on={set.look === k} onPress={() => onChange({ look: k })} />)}</View>
+      <Text style={s.sec}>Notify me before events</Text>
+      <View style={s.wrap}>{LEADS.map(([m, l]) => <Chip key={m} label={l} on={set.lead === m} onPress={() => onChange({ lead: m })} />)}</View>
+      <Text style={s.sec}>Notifications</Text>
+      {allowed === false ? <View style={{ marginBottom: 10 }}><Btn label="Turn on notifications" kind="blue" onPress={turnOn} /></View> : null}
+      {daily('brief', 'Morning briefing')}
+      {daily('wrap', 'Evening wrap-up')}
+      <Btn label="Send a test" onPress={test} />
+      {msg ? <Text style={[s.hint, { marginTop: 10, marginBottom: 0 }]}>{msg}</Text> : null}
+      <Text style={s.sec}>Touch</Text>
+      <Row label="Vibrate on taps"><Switch accessibilityLabel="Vibrate on taps" value={set.haptics} trackColor={{ true: C.blue }} onValueChange={(haptics) => onChange({ haptics })} /></Row>
+      <Text style={s.sec}>Your data</Text>
+      <Text style={s.hint}>Everything is stored only on this device.</Text>
+      <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
+    </>}</Sheet>
   );
 }
 
@@ -723,34 +897,36 @@ function ItemCard({ x, now, onToggle, onOpen }) {
   return (
     <View style={s.line}>
       <Text style={s.time}>{x.allDay ? 'All day' : hm(x.at)}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={'Edit ' + x.title} onPress={() => onOpen(x)}
+      <Press accessibilityLabel={'Edit ' + x.title} onPress={() => onOpen(x)} box={{ flex: 1 }}
         style={[s.card, s.item, late && { borderColor: C.orange, borderWidth: 2 }, live && { borderColor: C.blue, borderWidth: 2 }, (x.done || over) && { opacity: 0.5 }]}>
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!x.done }} accessibilityLabel={(x.done ? 'Undo ' : 'Finish ') + x.title} hitSlop={10} onPress={() => onToggle(x)}
-          style={[s.check, { borderColor: x.done ? C.green : x.type === 'event' ? C.blue : C.red }, x.done && { backgroundColor: C.green }]}>
-          {x.done ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
+        >
+          <Pop on={!!x.done} style={[s.check, { borderColor: x.done ? C.green : x.type === 'event' ? C.blue : C.red }, x.done && { backgroundColor: C.green }]}>
+            {x.done ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
+          </Pop>
         </Pressable>
         <View style={{ flex: 1 }}>
           <Text style={[s.itemT, x.done && { textDecorationLine: 'line-through' }]}>{x.title}</Text>
           {sub ? <Text style={[s.dim, live && { color: C.blue }]}>{sub}</Text> : null}
         </View>
-      </Pressable>
+      </Press>
     </View>
   );
 }
 function DayList({ db, day, now, ...rest }) {
   const list = db.items.filter((x) => onDay(x, day)).sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.at - b.at);
-  if (!list.length) return <Text style={s.empty}>Nothing planned. Tap + to add something.</Text>;
+  if (!list.length) return <Appear key={'empty' + day}><Text style={s.empty}>Nothing planned. Tap + to add something.</Text></Appear>;
   const line = sameDay(day, now) ? list.findIndex((x) => !x.allDay && x.at > now) : -1;
   return list.map((x, i) => (
-    <View key={x.id}>
+    <Appear key={x.id + dayStart(day).getTime()} i={i}>
       {i === line ? <View style={s.now}><Text style={s.nowT}>{hm(now)}</Text><View style={s.nowDot} /><View style={s.nowLine} /></View> : null}
       <ItemCard x={x} now={now} {...rest} />
-    </View>
+    </Appear>
   ));
 }
 
 // ---------- screens ----------
-function Home({ db, now, day, setDay, go, ...rest }) {
+function Home({ db, now, day, setDay, go, options, ...rest }) {
   const week = monday(day), today = db.items.filter((x) => onDay(x, now));
   const open = today.filter((x) => !x.done && (x.type === 'reminder' || x.end > now));
   const missed = db.items.filter((x) => x.type === 'reminder' && !x.done && x.at < now);
@@ -764,8 +940,9 @@ function Home({ db, now, day, setDay, go, ...rest }) {
     (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
   return (
     <>
-      <Head title="My day">
-        <Pressable accessibilityRole="button" onPress={() => go('focus')} style={s.pillBtn}><Ionicons name="radio-button-on" size={17} color={C.blue} /><Text style={s.pillBtnT}>Focus</Text></Pressable>
+      <Head title={db.set.name.trim() ? 'Hi ' + db.set.name.trim() : 'My day'}>
+        <Press onPress={() => go('focus')} style={s.pillBtn}><Ionicons name="radio-button-on" size={17} color={C.blue} /><Text style={s.pillBtnT}>Focus</Text></Press>
+        <Press accessibilityLabel="Options" onPress={options} style={s.round}><Ionicons name="settings-outline" size={21} color={C.blue} /></Press>
       </Head>
       <View style={s.weekHead}>
         <Text style={s.month}>{MONTHS[new Date(day).getMonth()].toUpperCase()} {new Date(day).getFullYear()}</Text>
@@ -779,12 +956,12 @@ function Home({ db, now, day, setDay, go, ...rest }) {
         const d = addDays(week, i), on = sameDay(d, day), has = db.items.some((x) => !x.done && onDay(x, d));
         const color = on ? '#fff' : i > 4 ? C.violet : C.text;
         return (
-          <Pressable key={i} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={dayLabel(d)} onPress={() => { buzz(); setDay(d.getTime()); }}
+          <Press key={i} box={{ flex: 1 }} accessibilityState={{ selected: on }} accessibilityLabel={dayLabel(d)} onPress={() => { buzz(); setDay(d.getTime()); }}
             style={[s.wd, on && { backgroundColor: C.blue }, !on && sameDay(d, now) && { borderColor: C.blue }, !on && d < dayStart(now) && { opacity: 0.45 }]}>
             <Text style={[s.wdT, { color: on ? '#fff' : i > 4 ? C.violet : C.dim }]}>{DAY_NAMES[d.getDay()]}</Text>
             <Text style={[s.wdN, { color }]}>{d.getDate()}</Text>
             <View style={[s.dot, { backgroundColor: has ? C.orange : 'transparent' }]} />
-          </Pressable>
+          </Press>
         );
       })}</View>
       {sameDay(day, now) ? (
@@ -832,14 +1009,14 @@ function Notes({ db, open }) {
     <>
       <Head title="Notes" />
       <TextInput style={[s.input, { fontSize: 16 }]} value={q} onChangeText={setQ} placeholder="Search notes" placeholderTextColor={C.dim} clearButtonMode="while-editing" />
-      {list.map((n) => {
+      {list.map((n, i) => {
         const [top, ...more] = n.text.split('\n');
         return (
-          <Pressable key={n.id} accessibilityRole="button" onPress={() => open(n)} style={[s.card, s.note]}>
+          <Appear key={n.id} i={i}><Press onPress={() => open(n)} style={[s.card, s.note]}>
             <Text style={s.itemT}>{top}</Text>
             {more.join('\n').trim() ? <Text style={s.body} numberOfLines={5}>{more.join('\n').trim()}</Text> : null}
             <Text style={[s.dim, { marginTop: 4 }]}>{dayLabel(n.at)} {hm(n.at)}</Text>
-          </Pressable>
+          </Press></Appear>
         );
       })}
       {!list.length ? <Text style={s.empty}>{q ? 'No notes match that.' : 'No notes yet. Tap + to write one.'}</Text> : null}
@@ -854,7 +1031,7 @@ function Focus({ db, now, start, change, end }) {
     <>
       <Head title="Focus" />
       <View style={s.lvRow}><Text style={s.itemT}>Level {Math.floor(db.xp / PER_LEVEL) + 1}</Text><Text style={s.dim}>{db.xp} XP</Text><View style={{ flex: 1 }} /><Text style={s.dim}>{PER_LEVEL - into} to next level</Text></View>
-      <View style={s.track}><View style={[s.fill, { width: (into / PER_LEVEL) * 100 + '%' }]} /></View>
+      <Bar part={into / PER_LEVEL} />
     </>
   );
   if (!f) {
@@ -867,11 +1044,11 @@ function Focus({ db, now, start, change, end }) {
         <Text style={[s.dim, { marginBottom: 12 }]}>Pick one thing. Everything else can wait.</Text>
         {log && log.min ? <Text style={[s.body, { marginBottom: 12 }]}>Focused today: {log.min} min</Text> : null}
         {list.map((x, i) => (
-          <Pressable key={x.id} accessibilityRole="button" onPress={() => start({ title: x.title, item: x.id })} style={[s.card, s.note, i === 0 && { backgroundColor: C.blue }]}>
+          <Appear key={x.id} i={i}><Press onPress={() => start({ title: x.title, item: x.id })} style={[s.card, s.note, i === 0 && { backgroundColor: C.blue }]}>
             {i === 0 ? <Text style={[s.dim, { color: '#ffffffd0' }]}>Start with this</Text> : null}
-            <Text style={i === 0 ? s.big : s.itemT}>{x.title}</Text>
+            <Text style={[i === 0 ? s.big : s.itemT, i === 0 && { color: '#fff' }]}>{x.title}</Text>
             <Text style={[s.dim, i === 0 && { color: '#ffffffd0' }]}>{x.type === 'event' ? 'Event' : x.at < now ? 'Missed' : 'Reminder'} · {x.allDay ? 'all day' : hm(x.at)}</Text>
-          </Pressable>
+          </Press></Appear>
         ))}
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
           <TextInput style={[s.input, { flex: 1, fontSize: 16, marginBottom: 0 }]} value={own} onChangeText={setOwn} placeholder="Something else" placeholderTextColor={C.dim} returnKeyType="go" onSubmitEditing={go} maxLength={120} />
@@ -923,8 +1100,10 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 } };
+const SET = { name: '', look: 'dark', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
+const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
+const place = (t) => TABS.findIndex((x) => x[0] === t);
 function Main() {
   const inset = useSafeAreaInsets();
   const [db, setDb] = useState(null);
@@ -935,14 +1114,30 @@ function Main() {
   const [menu, setMenu] = useState(false);
   const [toast, setToast] = useState(null);
   const [broken, setBroken] = useState(false);
+  const [fly, setFly] = useState(null);
   const saving = useRef(Promise.resolve());
   const focusOn = !!(db && db.focus);
+  const { width } = useWindowDimensions(), phone = useColorScheme();
+  const pager = useRef(null), x = useRef(new Animated.Value(0)).current, target = useRef(null), turn = useRef(new Animated.Value(0)).current;
+  const look = db ? db.set.look : 'dark';
+  const colors = (look === 'auto' ? phone !== 'light' : look === 'dark') ? DARK : LIGHT;
+  C = colors;
+  s = useMemo(() => makeStyles(colors), [colors]);
+  vibrate = !db || db.set.haptics;
 
   function load() {
     setBroken(false);
-    AsyncStorage.getItem(KEY).then((t) => setDb({ ...EMPTY, ...(t ? JSON.parse(t) : {}) })).catch(() => setBroken(true));
+    AsyncStorage.getItem(KEY).then((t) => { const d = t ? JSON.parse(t) : {}; setDb({ ...EMPTY, ...d, set: { ...SET, ...d.set } }); }).catch(() => setBroken(true));
   }
   useEffect(load, []);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then((on) => { still = on; }).catch(() => {});
+    const a = AccessibilityInfo.addEventListener('reduceMotionChanged', (on) => { still = on; });
+    return () => a.remove();
+  }, []);
+  useEffect(() => { springTo(turn, menu ? 1 : 0).start(); }, [menu]);
+  // turning the iPad changes the page width: stay on the same tab
+  useEffect(() => { if (pager.current) { target.current = tab; pager.current.scrollTo({ x: place(tab) * width, animated: false }); } }, [width]);
   useEffect(() => {
     if (!db) return undefined;
     const text = JSON.stringify(db);
@@ -964,21 +1159,34 @@ function Main() {
   if (broken) return <View style={s.center}><Text style={s.body}>Your saved data could not be opened. Nothing was changed.</Text><Btn label="Try again" kind="blue" onPress={load} /></View>;
   if (!db) return <View style={s.center}><ActivityIndicator color={C.blue} /></View>;
 
-  const go = (t) => { buzz(); setNow(Date.now()); setMenu(false); setTab(t); };
+  const go = (t) => {
+    buzz(); setNow(Date.now()); setMenu(false);
+    if (t === tab) return;
+    target.current = t;
+    setTab(t);
+    pager.current.scrollTo({ x: place(t) * width, animated: !still });
+  };
+  const onSlide = (e) => {
+    const i = Math.max(0, Math.min(TABS.length - 1, Math.round(e.nativeEvent.contentOffset.x / width))), k = TABS[i][0];
+    if (target.current) { if (target.current === k) target.current = null; return; }
+    if (k !== tab) { buzz(); Keyboard.dismiss(); setMenu(false); setNow(Date.now()); setTab(k); }
+  };
+  const options = () => { buzz(); setSheet({ options: true }); };
+  const setOption = (p) => setDb((d) => ({ ...d, set: { ...d.set, ...p } }));
   const put = (list, x) => (list.some((y) => y.id === x.id) ? list.map((y) => (y.id === x.id ? x : y)) : [...list, x]);
   function add(type) {
     setMenu(false);
     if (type === 'note') return setSheet({ note: {} });
+    if (type === 'say') return setSheet({ say: true });
     const hour = quickTimes()[0][1], h = new Date(hour);
     const other = !sameDay(day, Date.now()) && day > Date.now() && tab !== 'focus';
     return setSheet({ item: { type, at: other ? new Date(day).setHours(h.getHours(), h.getMinutes()) : hour } });
   }
   async function saveItem(x) {
-    setSheet(null);
     const item = x.id ? x : { ...x, id: newId() };
     setDb((d) => ({ ...d, items: put(d.items, item) }));
     setDay(dayStart(item.at).getTime());
-    if (tab !== 'calendar') setTab('home');
+    if (tab !== 'calendar') go('home');
     if (item.allDay) return;
     const ok = await askToNotify().catch(() => false);
     if (ok) setDb((d) => ({ ...d }));
@@ -986,7 +1194,8 @@ function Main() {
   }
   function toggle(x) {
     const done = !x.done, pts = XP[x.type];
-    if (done) cheer(); else buzz();
+    if (done) { cheer(); setFly({ key: Date.now(), text: '+' + pts + ' XP' }); } else buzz();
+    smooth();
     setNow(Date.now());
     setDb((d) => {
       const cur = d.items.find((y) => y.id === x.id);
@@ -996,25 +1205,31 @@ function Main() {
     setToast(done ? { text: 'Done, +' + pts + ' XP', undo: () => toggle({ ...x, done: true }) } : null);
   }
   function remove(kind, x) {
-    setSheet(null);
     setDb((d) => ({ ...d, [kind]: d[kind].filter((y) => y.id !== x.id) }));
     const old = db[kind].find((y) => y.id === x.id) || x;
-    setToast({ text: 'Deleted', undo: () => setDb((d) => ({ ...d, [kind]: put(d[kind], old) })) });
+    setToast({ text: 'Deleted', undo: () => { smooth(); setDb((d) => ({ ...d, [kind]: put(d[kind], old) })); } });
   }
   function startFocus(f) {
     const t = Date.now();
+    buzz(); smooth();
     setNow(t);
     setDb((d) => ({ ...d, focus: { ...f, startedAt: t, pausedAt: 0, pausedMs: 0, pick: 25, limit: 25 * MIN, steps: [] } }));
     askToNotify().then((ok) => { if (ok) setDb((d) => ({ ...d })); }).catch(() => {});
   }
-  function changeFocus(p) { setNow(Date.now()); setDb((d) => (d.focus ? { ...d, focus: { ...d.focus, ...p } } : d)); }
+  function saveNote(n) {
+    const note = { ...n, id: n.id || newId(), at: Date.now() };
+    setDb((d) => ({ ...d, notes: put(d.notes, note) }));
+    go('notes');
+  }
+  function changeFocus(p) { if (p.steps) smooth(); setNow(Date.now()); setDb((d) => (d.focus ? { ...d, focus: { ...d.focus, ...p } } : d)); }
   function endFocus(done) {
     const f = db.focus;
     if (!f) return;
     const t = Date.now(), min = Math.round(elapsed(f, t) / MIN), item = done && db.items.find((x) => x.id === f.item && !x.done);
     const pts = (min >= 1 ? Math.min(20, 5 + Math.floor(min / 5)) : 0) + (item ? XP[item.type] : 0);
     const today = new Date(t).toDateString();
-    if (done) cheer(); else buzz();
+    if (done) { cheer(); if (pts) setFly({ key: t, text: '+' + pts + ' XP' }); } else buzz();
+    smooth();
     setNow(t);
     setDb((d) => ({
       ...d, focus: null, xp: d.xp + pts, log: { day: today, min: (d.log.day === today ? d.log.min : 0) + min },
@@ -1023,48 +1238,70 @@ function Main() {
     setToast({ text: done ? 'Nice work' + (pts ? ', +' + pts + ' XP' : '') : 'Stopped. Pick what is next.' });
   }
 
+  const tabW = (width - 36) / TABS.length;
   const list = { onToggle: toggle, onOpen: (x) => setSheet({ item: x }) };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <StatusBar barStyle="light-content" />
-      <LinearGradient colors={['#07123d', '#05060c', '#05060c', '#1d0b33']} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-      <ScrollView key={tab} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
-        {tab === 'home' ? <Home db={db} now={now} day={day} setDay={setDay} go={go} {...list} /> : null}
-        {tab === 'calendar' ? <Calendar db={db} now={now} day={day} setDay={setDay} {...list} /> : null}
-        {tab === 'focus' ? <Focus db={db} now={now} start={startFocus} change={changeFocus} end={endFocus} /> : null}
-        {tab === 'notes' ? <Notes db={db} open={(n) => setSheet({ note: n })} /> : null}
-      </ScrollView>
+      <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
+      <LinearGradient colors={C.glow} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <Animated.ScrollView ref={pager} testID="pager" horizontal pagingEnabled bounces={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} style={{ flex: 1 }}
+        onScrollBeginDrag={() => { target.current = null; }} onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], { useNativeDriver: NATIVE, listener: onSlide })}>
+        {TABS.map(([k]) => (
+          <View key={k} style={{ width }} accessibilityElementsHidden={tab !== k} aria-hidden={tab !== k}>
+            <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets directionalLockEnabled showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+              {k === 'home' ? <Home db={db} now={now} day={day} setDay={setDay} go={go} options={options} {...list} /> : null}
+              {k === 'calendar' ? <Calendar db={db} now={now} day={day} setDay={setDay} {...list} /> : null}
+              {k === 'focus' ? <Focus db={db} now={now} start={startFocus} change={changeFocus} end={endFocus} /> : null}
+              {k === 'notes' ? <Notes db={db} open={(n) => setSheet({ note: n })} /> : null}
+            </ScrollView>
+          </View>
+        ))}
+      </Animated.ScrollView>
       {menu ? <Pressable accessibilityLabel="Close menu" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0' }]} onPress={() => setMenu(false)} /> : null}
       {menu ? (
-        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline']].map(([k, l, i]) => (
-          <Pressable key={k} accessibilityRole="button" onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Pressable>
+        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['say', 'Say it', 'mic-outline'], ['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline']].map(([k, l, i], n) => (
+          <Appear key={k} i={3 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
         ))}</View>
       ) : null}
       {toast ? (
-        <View style={[s.toast, { bottom: inset.bottom + 90 }]} accessibilityLiveRegion="polite">
+        <Appear key={toast.text} style={[s.toast, { bottom: inset.bottom + 90 }]}>
           <Text style={s.toastT}>{toast.text}</Text>
           {toast.undo ? <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { const u = toast.undo; setToast(null); u(); }}><Text style={s.undo}>Undo</Text></Pressable> : null}
-        </View>
+        </Appear>
       ) : null}
       {tab === 'focus' && focusOn ? null : (
-        <Pressable accessibilityRole="button" accessibilityLabel="Add" onPress={() => { buzz(); if (tab === 'notes') add('note'); else setMenu(!menu); }} style={[s.fab, { bottom: inset.bottom + 88 }]}>
-          <Ionicons name={menu ? 'close' : 'add'} size={32} color="#fff" />
-        </Pressable>
+        <Press accessibilityLabel="Add" onPress={() => { buzz(); setMenu(!menu); }} box={[s.fabBox, { bottom: inset.bottom + 88 }]} style={s.fab}>
+          <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}><Ionicons name="add" size={32} color="#fff" /></Animated.View>
+        </Press>
       )}
-      <View style={[s.tabs, { bottom: Math.max(inset.bottom, 10) }]}>{TABS.map(([k, l, i]) => (
-        <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={[s.tab, tab === k && { backgroundColor: '#ffffff1a' }]}>
+      {fly ? <Fly key={fly.key} text={fly.text} onEnd={() => setFly(null)} /> : null}
+      <View style={[s.tabs, { bottom: Math.max(inset.bottom, 10) }]}>
+        <Animated.View style={[s.tabPill, { width: tabW, transform: [{ translateX: x.interpolate({ inputRange: [0, width * 3], outputRange: [0, tabW * 3], extrapolate: 'clamp' }) }] }]} />{TABS.map(([k, l, i]) => (
+        <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={s.tab}>
           <Ionicons name={i} size={23} color={tab === k ? C.blue : C.text} /><Text style={[s.tabT, tab === k && { color: C.blue }]}>{l}</Text>
         </Pressable>
       ))}</View>
       {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={(x) => remove('items', x)} /> : null}
-      {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(x) => remove('notes', x)}
-        onSave={(n) => { setSheet(null); const note = { ...n, id: n.id || newId(), at: Date.now() }; setDb((d) => ({ ...d, notes: put(d.notes, note) })); setTab('notes'); }} /> : null}
+      {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(n) => remove('notes', n)} onSave={saveNote} /> : null}
+      {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
+      {sheet && sheet.options ? <OptionsSheet set={db.set} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); setToast({ text: 'Everything was erased.' }); }} /> : null}
     </View>
+  );
+}
+/** "+10 XP" floating up after something is finished. */
+function Fly({ text, onEnd }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => { slideTo(v, 1, 1100).start(({ finished }) => { if (finished) onEnd(); }); }, []);
+  return (
+    <Animated.View pointerEvents="none" style={[s.fly, { opacity: v.interpolate({ inputRange: [0, 0.15, 0.7, 1], outputRange: [0, 1, 1, 0] }), transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [30, -70] }) }] }]}>
+      <Text style={s.flyT}>{text}</Text>
+    </Animated.View>
   );
 }
 export default function App() { return <SafeAreaProvider><Main /></SafeAreaProvider>; }
 
-const s = StyleSheet.create({
+const makeStyles = (C) => StyleSheet.create({
   center: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 30 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, marginBottom: 12 },
   h1: { flex: 1, color: C.text, fontSize: 30, fontWeight: '700' },
@@ -1082,14 +1319,14 @@ const s = StyleSheet.create({
   month: { color: C.dim, fontSize: 14, fontWeight: '600', letterSpacing: 0.5 },
   lv: { color: C.orange, fontSize: 13, fontWeight: '600', backgroundColor: C.card, borderRadius: 11, overflow: 'hidden', paddingHorizontal: 9, paddingVertical: 3 },
   week: { flexDirection: 'row', gap: 5, marginBottom: 16 },
-  wd: { flex: 1, alignItems: 'center', backgroundColor: C.card, borderRadius: 15, paddingVertical: 8, borderWidth: 1, borderColor: C.line },
+  wd: { alignItems: 'center', backgroundColor: C.card, borderRadius: 15, paddingVertical: 8, borderWidth: 1, borderColor: C.line },
   wdT: { fontSize: 13 }, wdN: { fontSize: 17, fontWeight: '600' },
   dot: { width: 5, height: 5, borderRadius: 3, marginTop: 3 },
   buddy: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
   bubble: { flex: 1, paddingHorizontal: 15, paddingVertical: 12 },
   line: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   time: { width: 50, color: C.dim, fontSize: 14, fontWeight: '600', paddingTop: 16 },
-  item: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
   itemT: { color: C.text, fontSize: 17, fontWeight: '600' },
   check: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   now: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
@@ -1099,25 +1336,32 @@ const s = StyleSheet.create({
   md: { flex: 1, alignItems: 'center', height: 48 }, mdN: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   mdT: { color: C.text, fontSize: 16 }, dots: { flexDirection: 'row', gap: 3, height: 5 },
   note: { padding: 15, marginBottom: 10, gap: 3 },
+  round: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
+  grab: { width: 40, height: 5, borderRadius: 3, backgroundColor: C.track, alignSelf: 'center', marginBottom: 12 },
+  sec: { color: C.dim, fontSize: 14, fontWeight: '600', marginTop: 14, marginBottom: 8 },
+  sayTip: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 14 },
+  sayMic: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center' },
+  fly: { position: 'absolute', top: '42%', left: 0, right: 0, alignItems: 'center' }, flyT: { color: C.orange, fontSize: 30, fontWeight: '700' },
+  fabBox: { position: 'absolute', right: 18 }, tabPill: { position: 'absolute', left: 5, top: 5, bottom: 5, borderRadius: 28, backgroundColor: C.on },
   input: { backgroundColor: C.raise, color: C.text, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 18, marginBottom: 12 },
   hint: { color: C.dim, fontSize: 14, marginBottom: 12 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
   chip: { backgroundColor: C.raise, borderRadius: 18, paddingHorizontal: 14, height: 36, justifyContent: 'center' }, chipT: { color: C.text, fontSize: 14, fontWeight: '600' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 10 }, rowT: { color: C.text, fontSize: 17 },
-  btn: { minHeight: 46, borderRadius: 23, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' }, btnSm: { minHeight: 36, paddingHorizontal: 14 },
+  btn: { minHeight: 46, borderRadius: 23, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
   btnT: { color: C.text, fontSize: 16, fontWeight: '600' },
-  sheet: { backgroundColor: '#1b1c22', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 18, paddingTop: 16, width: '100%', maxWidth: 640, alignSelf: 'center' },
+  sheet: { backgroundColor: C.sheet, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 18, paddingTop: 16, width: '100%', maxWidth: 640, alignSelf: 'center' },
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }, sheetT: { color: C.text, fontSize: 17, fontWeight: '600' },
   lvRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 6 },
-  track: { height: 6, borderRadius: 3, backgroundColor: '#ffffff20', overflow: 'hidden', marginBottom: 16 }, fill: { height: 6, borderRadius: 3, backgroundColor: C.blue },
+  track: { height: 6, borderRadius: 3, backgroundColor: C.track, overflow: 'hidden', marginBottom: 16 }, fill: { height: 6, borderRadius: 3, backgroundColor: C.blue },
   ring: { alignItems: 'center', justifyContent: 'center', marginVertical: 14 }, ringIn: { position: 'absolute', alignItems: 'center' },
   clock: { color: C.text, fontSize: 36, fontWeight: '700', fontVariant: ['tabular-nums'] },
   acts: { flexDirection: 'row', gap: 8, marginBottom: 16 },
   menu: { position: 'absolute', right: 18, gap: 10, alignItems: 'flex-end' },
   menuB: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, borderRadius: 24, paddingHorizontal: 18, backgroundColor: C.raise },
-  fab: { position: 'absolute', right: 18, width: 58, height: 58, borderRadius: 29, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
-  toast: { position: 'absolute', left: 18, right: 88, minHeight: 54, borderRadius: 18, backgroundColor: '#f2f2f7', paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  toastT: { flex: 1, color: '#111', fontSize: 15 }, undo: { color: '#0066d6', fontSize: 15, fontWeight: '700' },
-  tabs: { position: 'absolute', left: 12, right: 12, height: 66, borderRadius: 33, backgroundColor: '#1a1b21f5', borderWidth: 1, borderColor: C.line, flexDirection: 'row', padding: 5 },
+  fab: { width: 58, height: 58, borderRadius: 29, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
+  toast: { position: 'absolute', left: 18, right: 88, minHeight: 54, borderRadius: 18, backgroundColor: C.dark ? '#f2f2f7' : '#1c1c22', paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  toastT: { flex: 1, color: C.dark ? '#111' : '#fff', fontSize: 15 }, undo: { color: C.dark ? '#0066d6' : '#5eb0ff', fontSize: 15, fontWeight: '700' },
+  tabs: { position: 'absolute', left: 12, right: 12, height: 66, borderRadius: 33, backgroundColor: C.bar, borderWidth: 1, borderColor: C.line, flexDirection: 'row', padding: 5 },
   tab: { flex: 1, borderRadius: 28, alignItems: 'center', justifyContent: 'center', gap: 2 }, tabT: { color: C.text, fontSize: 12 },
 });
