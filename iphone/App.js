@@ -15,12 +15,53 @@ import Svg, { Circle, SvgXml } from 'react-native-svg';
 
 const DARK = {
   dark: true, bg: '#05060c', glow: ['#07123d', '#05060c', '#05060c', '#1d0b33'], card: '#17181f', raise: '#2c2c31', sheet: '#1b1c22', bar: '#1a1b21f5', on: '#ffffff1a',
-  line: '#ffffff14', track: '#ffffff20', text: '#ffffff', dim: '#9a9aa3', blue: '#0a84ff', orange: '#ff9f0a', red: '#ff453a', green: '#30d158', violet: '#bf5af2',
+  line: '#ffffff14', track: '#ffffff20', text: '#ffffff', dim: '#9a9aa3', blue: '#0a84ff', orange: '#ff9f0a', red: '#ff453a', green: '#30d158', violet: '#bf5af2', onBlue: '#ffffff', onOrange: '#1c1000', gold: '#ff9f0a',
 };
 const LIGHT = {
   dark: false, bg: '#eef0f7', glow: ['#d5e0ff', '#eef0f7', '#eef0f7', '#ecdcff'], card: '#ffffff', raise: '#e3e4ec', sheet: '#ffffff', bar: '#fffffff5', on: '#0000000f',
-  line: '#3c3c5a1f', track: '#3c3c5a26', text: '#111116', dim: '#5f606b', blue: '#0071eb', orange: '#ff9500', red: '#d92d20', green: '#28a745', violet: '#9333c9',
+  line: '#3c3c5a1f', track: '#3c3c5a26', text: '#111116', dim: '#5f606b', blue: '#0071eb', orange: '#ff9500', red: '#d92d20', green: '#28a745', violet: '#9333c9', onBlue: '#ffffff', onOrange: '#1c1000', gold: '#9a5b00',
 };
+// ---------- themes: only colours and the picture behind the app; shapes and fonts never change ----------
+// `blue` is the main colour, `orange` the second one, `gold` is for XP text. `art` is drawn on a 390 x 844 canvas.
+const glowAt = (id, x, y, r, color, a) => '<defs><radialGradient id="' + id + '" cx="' + x + '" cy="' + y + '" r="' + r + '" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="' + color + '" stop-opacity="' + a + '"/><stop offset="1" stop-color="' + color + '" stop-opacity="0"/></radialGradient></defs><rect width="390" height="844" fill="url(#' + id + ')"/>';
+const shape = (d, color, a) => '<path d="' + d + '" fill="' + color + '" fill-opacity="' + a + '"/>';
+const stars = (list) => list.map(([x, y, r, a]) => '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#ffffff" fill-opacity="' + a + '"/>').join('');
+const THEMES = {
+  aurora: {
+    name: 'Aurora', dark: true, bg: '#04100f', glow: ['#04100f', '#04100f', '#04100f', '#04100f'], card: '#0f1e1d', raise: '#1f3331', sheet: '#11211f', bar: '#0f1e1df5', on: '#5ff0c01f',
+    line: '#9dffe01a', track: '#9dffe026', text: '#f0fffa', dim: '#93aea8', blue: '#4fe3b3', orange: '#b79bff', red: '#ff7a70', green: '#4fe3b3', violet: '#b79bff', onBlue: '#04231a', onOrange: '#180a3a', gold: '#c6b0ff',
+    art: glowAt('a', 40, 30, 330, '#17c98f', 0.5) + glowAt('b', 390, 170, 300, '#7a4dff', 0.42) + glowAt('c', 330, 800, 330, '#0a9e94', 0.34) + shape('M0 210 C90 120 180 250 390 90 L390 150 C230 300 110 190 0 280 Z', '#5ff0c0', 0.07),
+  },
+  mocha: {
+    name: 'Mocha', dark: true, bg: '#17100d', glow: ['#17100d', '#17100d', '#17100d', '#17100d'], card: '#261c17', raise: '#3b2d26', sheet: '#2a1f1a', bar: '#261c17f5', on: '#ffe6cc1c',
+    line: '#ffe6cc1a', track: '#ffe6cc26', text: '#fff6ec', dim: '#b9a498', blue: '#f0b37e', orange: '#e8785a', red: '#ff8b78', green: '#a3c585', violet: '#e6a4b4', onBlue: '#2e1705', onOrange: '#260a02', gold: '#f5c89a',
+    art: glowAt('a', 340, 0, 380, '#8a4a26', 0.6) + shape('M0 700 C110 620 230 760 390 640 L390 844 L0 844 Z', '#6b3d25', 0.35) + shape('M0 770 C140 700 250 820 390 730 L390 844 L0 844 Z', '#a7633a', 0.28),
+  },
+  ultraviolet: {
+    name: 'Ultraviolet', dark: true, bg: '#000000', glow: ['#000000', '#000000', '#000000', '#000000'], card: '#131017', raise: '#2a2333', sheet: '#17131d', bar: '#131017f5', on: '#c08bff24',
+    line: '#c9a6ff1f', track: '#c9a6ff2b', text: '#ffffff', dim: '#a59db3', blue: '#a970ff', orange: '#d4ff3a', red: '#ff5c7a', green: '#7be06a', violet: '#ff7ad9', onBlue: '#12002b', onOrange: '#1a2200', gold: '#d4ff3a',
+    art: glowAt('a', 195, 980, 520, '#7a22ff', 0.75) + glowAt('b', 195, 930, 260, '#ff3fb4', 0.4) + stars([[40, 70, 1.2, 0.7], [120, 32, 0.9, 0.5], [210, 90, 1.1, 0.5], [300, 48, 1.4, 0.7], [352, 130, 0.9, 0.5], [66, 205, 1, 0.4], [250, 240, 0.9, 0.4], [330, 330, 1.2, 0.4], [28, 420, 0.9, 0.4], [180, 470, 1, 0.35], [368, 520, 1, 0.4], [96, 560, 1.1, 0.35]]),
+  },
+  matcha: {
+    name: 'Matcha', dark: false, bg: '#f4f1e6', glow: ['#f4f1e6', '#f4f1e6', '#f4f1e6', '#f4f1e6'], card: '#fffdf6', raise: '#e6e7d3', sheet: '#fffdf6', bar: '#fffdf6f5', on: '#3f6b3a1f',
+    line: '#3f5a3424', track: '#3f5a342b', text: '#1d2618', dim: '#5b6552', blue: '#3f6f3c', orange: '#e2a13b', red: '#b8402a', green: '#5d9150', violet: '#9a4f35', onBlue: '#ffffff', onOrange: '#291800', gold: '#7d5200',
+    art: glowAt('a', 330, 60, 250, '#f7d98c', 0.75) + shape('M0 610 C90 540 210 640 390 540 L390 844 L0 844 Z', '#cfdcae', 0.75) + shape('M0 700 C130 630 260 740 390 650 L390 844 L0 844 Z', '#a9c288', 0.7),
+  },
+  sorbet: {
+    name: 'Sorbet', dark: false, bg: '#fff1ee', glow: ['#fff1ee', '#fff1ee', '#fff1ee', '#fff1ee'], card: '#ffffff', raise: '#f6d3de', sheet: '#fffafa', bar: '#fffffff5', on: '#d62d6f1f',
+    line: '#a02c5a1f', track: '#a02c5a26', text: '#2b1220', dim: '#6b4d61', blue: '#c9246a', orange: '#ff9a62', red: '#c22a1c', green: '#2c8f63', violet: '#7a3fd0', onBlue: '#ffffff', onOrange: '#2e0f00', gold: '#a34a10',
+    art: glowAt('a', 20, 40, 330, '#ffb199', 0.85) + glowAt('b', 400, 200, 330, '#ff9ecb', 0.7) + glowAt('c', 30, 640, 330, '#cdb4ff', 0.75) + glowAt('d', 390, 830, 280, '#ffd3a1', 0.85),
+  },
+  butter: {
+    name: 'Butter', dark: false, bg: '#fff4cf', glow: ['#fff4cf', '#fff4cf', '#fff4cf', '#fff4cf'], card: '#fffdf4', raise: '#f7e8b5', sheet: '#fffdf4', bar: '#fffdf4f5', on: '#1f3fd61c',
+    line: '#1b2a7a24', track: '#1b2a7a2b', text: '#131a3d', dim: '#575b75', blue: '#1f3fd6', orange: '#ff7a4d', red: '#c42b16', green: '#23875a', violet: '#a02fae', onBlue: '#ffffff', onOrange: '#2b0b00', gold: '#a43c10',
+    art: '<circle cx="345" cy="70" r="150" fill="#ffd84f" fill-opacity=".75"/><circle cx="345" cy="70" r="105" fill="#ffc72e" fill-opacity=".6"/>' + shape('M-60 844 A190 190 0 0 1 320 844 Z', '#bcd0ff', 0.75) + shape('M190 844 A140 140 0 0 1 470 844 Z', '#ffb59b', 0.6),
+  },
+};
+const Backdrop = React.memo(function Backdrop({ look }) {
+  const t = THEMES[look];
+  return t ? <View pointerEvents="none" style={StyleSheet.absoluteFill}><SvgXml width="100%" height="100%" xml={'<svg viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">' + t.art + '</svg>'} /></View> : null;
+});
 // The look can change while the app runs: Main picks the colours before it draws anything else.
 let C = DARK, s = null;
 const KEY = 'myday-iphone-v1';
@@ -670,14 +711,14 @@ function Btn({ label, onPress, kind = 'grey', flex, disabled }) {
   const bg = kind === 'blue' ? C.blue : kind === 'red' ? C.red + '22' : C.raise;
   return (
     <Press disabled={disabled} onPress={onPress} box={flex && { flex: 1 }} style={[s.btn, { backgroundColor: bg, opacity: disabled ? 0.4 : 1 }]}>
-      <Text numberOfLines={1} style={[s.btnT, { color: kind === 'blue' ? '#fff' : kind === 'red' ? C.red : C.text }]}>{label}</Text>
+      <Text numberOfLines={1} style={[s.btnT, { color: kind === 'blue' ? C.onBlue : kind === 'red' ? C.red : C.text }]}>{label}</Text>
     </Press>
   );
 }
 function Chip({ label, on, onPress, color = C.blue }) {
   return (
     <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, on && { backgroundColor: color }]}>
-      <Text style={[s.chipT, on && { color: color === C.orange ? '#1c1000' : '#fff' }]}>{label}</Text>
+      <Text style={[s.chipT, on && { color: color === C.orange ? C.onOrange : C.onBlue }]}>{label}</Text>
     </Press>
   );
 }
@@ -819,7 +860,7 @@ function SaySheet({ onClose, onItem, onNote }) {
   }
   return (
     <Sheet title="Say it" onClose={onClose}>{(out) => <>
-      <View style={s.sayTip}><View style={s.sayMic}><Ionicons name="mic" size={26} color="#1c1000" /></View>
+      <View style={s.sayTip}><View style={s.sayMic}><Ionicons name="mic" size={26} color={C.onOrange} /></View>
         <Text style={[s.body, { flex: 1 }]}>Tap the microphone on your keyboard and talk. I will work out the time.</Text></View>
       <TextInput style={[s.input, { minHeight: 84, fontSize: 20, textAlignVertical: 'top' }]} multiline autoFocus value={text} onChangeText={change} keyboardAppearance={C.dark ? 'dark' : 'light'}
         placeholder="Buy bread tomorrow at 9" placeholderTextColor={C.dim} maxLength={500} />
@@ -870,6 +911,15 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       <TextInput style={[s.input, { fontSize: 17 }]} value={set.name} onChangeText={(name) => onChange({ name })} placeholder="For the greeting" placeholderTextColor={C.dim} keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={30} autoCorrect={false} />
       <Text style={s.sec}>Look</Text>
       <View style={s.wrap}>{[['auto', 'Auto'], ['dark', 'Dark'], ['light', 'Light']].map(([k, l]) => <Chip key={k} label={l} on={set.look === k} onPress={() => onChange({ look: k })} />)}</View>
+      <View style={s.themes}>{Object.keys(THEMES).map((k) => {
+        const t = THEMES[k], on = set.look === k;
+        return (
+          <Press key={k} accessibilityLabel={t.name + ' theme'} accessibilityState={{ selected: on }} box={{ width: '31.5%' }} onPress={() => { buzz(); onChange({ look: k }); }} style={[s.theme, { backgroundColor: t.bg }, on && { borderColor: C.blue }]}>
+            <View style={{ flexDirection: 'row', gap: 5 }}>{[t.blue, t.orange, t.card].map((c) => <View key={c} style={[s.swatch, { backgroundColor: c, borderColor: t.line }]} />)}</View>
+            <Text numberOfLines={1} style={{ color: t.text, fontSize: 14, fontWeight: '600' }}>{t.name}</Text>
+          </Press>
+        );
+      })}</View>
       <Text style={s.sec}>Notify me before events</Text>
       <View style={s.wrap}>{LEADS.map(([m, l]) => <Chip key={m} label={l} on={set.lead === m} onPress={() => onChange({ lead: m })} />)}</View>
       <Text style={s.sec}>Notifications</Text>
@@ -902,7 +952,7 @@ function ItemCard({ x, now, onToggle, onOpen }) {
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!x.done }} accessibilityLabel={(x.done ? 'Undo ' : 'Finish ') + x.title} hitSlop={10} onPress={() => onToggle(x)}
         >
           <Pop on={!!x.done} style={[s.check, { borderColor: x.done ? C.green : x.type === 'event' ? C.blue : C.red }, x.done && { backgroundColor: C.green }]}>
-            {x.done ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
+            {x.done ? <Ionicons name="checkmark" size={16} color={C.dark ? '#000000' : '#ffffff'} /> : null}
           </Pop>
         </Pressable>
         <View style={{ flex: 1 }}>
@@ -954,13 +1004,13 @@ function Home({ db, now, day, setDay, go, options, ...rest }) {
       </View>
       <View style={s.week}>{[0, 1, 2, 3, 4, 5, 6].map((i) => {
         const d = addDays(week, i), on = sameDay(d, day), has = db.items.some((x) => !x.done && onDay(x, d));
-        const color = on ? '#fff' : i > 4 ? C.violet : C.text;
+        const color = on ? C.onBlue : i > 4 ? C.violet : C.text;
         return (
           <Press key={i} box={{ flex: 1 }} accessibilityState={{ selected: on }} accessibilityLabel={dayLabel(d)} onPress={() => { buzz(); setDay(d.getTime()); }}
             style={[s.wd, on && { backgroundColor: C.blue }, !on && sameDay(d, now) && { borderColor: C.blue }, !on && d < dayStart(now) && { opacity: 0.45 }]}>
-            <Text style={[s.wdT, { color: on ? '#fff' : i > 4 ? C.violet : C.dim }]}>{DAY_NAMES[d.getDay()]}</Text>
+            <Text style={[s.wdT, { color: on ? C.onBlue : i > 4 ? C.violet : C.dim }]}>{DAY_NAMES[d.getDay()]}</Text>
             <Text style={[s.wdN, { color }]}>{d.getDate()}</Text>
-            <View style={[s.dot, { backgroundColor: has ? C.orange : 'transparent' }]} />
+            <View style={[s.dot, { backgroundColor: has ? (on ? C.onBlue : C.orange) : 'transparent' }]} />
           </Press>
         );
       })}</View>
@@ -990,7 +1040,7 @@ function Calendar({ db, now, day, setDay, ...rest }) {
             return (
               <Pressable key={i} accessibilityRole="button" accessibilityLabel={x.getDate() + ' ' + MONTHS[x.getMonth()]} accessibilityState={{ selected: on }}
                 onPress={() => { buzz(); setDay(x.getTime()); }} style={[s.md, x.getMonth() !== d.getMonth() && { opacity: 0.35 }]}>
-                <View style={[s.mdN, on && { backgroundColor: C.blue }]}><Text style={[s.mdT, !on && sameDay(x, now) && { color: C.blue, fontWeight: '700' }]}>{x.getDate()}</Text></View>
+                <View style={[s.mdN, on && { backgroundColor: C.blue }]}><Text style={[s.mdT, on && { color: C.onBlue }, !on && sameDay(x, now) && { color: C.blue, fontWeight: '700' }]}>{x.getDate()}</Text></View>
                 <View style={s.dots}>{list.map((y) => <View key={y.id} style={[s.dot, { marginTop: 0, backgroundColor: y.type === 'event' ? C.blue : C.orange }]} />)}</View>
               </Pressable>
             );
@@ -1045,9 +1095,9 @@ function Focus({ db, now, start, change, end }) {
         {log && log.min ? <Text style={[s.body, { marginBottom: 12 }]}>Focused today: {log.min} min</Text> : null}
         {list.map((x, i) => (
           <Appear key={x.id} i={i}><Press onPress={() => start({ title: x.title, item: x.id })} style={[s.card, s.note, i === 0 && { backgroundColor: C.blue }]}>
-            {i === 0 ? <Text style={[s.dim, { color: '#ffffffd0' }]}>Start with this</Text> : null}
-            <Text style={[i === 0 ? s.big : s.itemT, i === 0 && { color: '#fff' }]}>{x.title}</Text>
-            <Text style={[s.dim, i === 0 && { color: '#ffffffd0' }]}>{x.type === 'event' ? 'Event' : x.at < now ? 'Missed' : 'Reminder'} · {x.allDay ? 'all day' : hm(x.at)}</Text>
+            {i === 0 ? <Text style={[s.dim, { color: C.onBlue }]}>Start with this</Text> : null}
+            <Text style={[i === 0 ? s.big : s.itemT, i === 0 && { color: C.onBlue }]}>{x.title}</Text>
+            <Text style={[s.dim, i === 0 && { color: C.onBlue }]}>{x.type === 'event' ? 'Event' : x.at < now ? 'Missed' : 'Reminder'} · {x.allDay ? 'all day' : hm(x.at)}</Text>
           </Press></Appear>
         ))}
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
@@ -1120,7 +1170,7 @@ function Main() {
   const { width } = useWindowDimensions(), phone = useColorScheme();
   const pager = useRef(null), x = useRef(new Animated.Value(0)).current, target = useRef(null), turn = useRef(new Animated.Value(0)).current;
   const look = db ? db.set.look : 'dark';
-  const colors = (look === 'auto' ? phone !== 'light' : look === 'dark') ? DARK : LIGHT;
+  const colors = THEMES[look] || ((look === 'auto' ? phone !== 'light' : look === 'dark') ? DARK : LIGHT);
   C = colors;
   s = useMemo(() => makeStyles(colors), [colors]);
   vibrate = !db || db.set.haptics;
@@ -1244,6 +1294,7 @@ function Main() {
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
       <LinearGradient colors={C.glow} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <Backdrop look={look} />
       <Animated.ScrollView ref={pager} testID="pager" horizontal pagingEnabled bounces={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} style={{ flex: 1 }}
         onScrollBeginDrag={() => { target.current = null; }} onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], { useNativeDriver: NATIVE, listener: onSlide })}>
         {TABS.map(([k]) => (
@@ -1272,7 +1323,7 @@ function Main() {
       ) : null}
       {tab === 'focus' && focusOn ? null : (
         <Press accessibilityLabel="Add" onPress={() => { buzz(); setMenu(!menu); }} box={[s.fabBox, { bottom: inset.bottom + 88 }]} style={s.fab}>
-          <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}><Ionicons name="add" size={32} color="#fff" /></Animated.View>
+          <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '45deg'] }) }] }}><Ionicons name="add" size={32} color={C.onBlue} /></Animated.View>
         </Press>
       )}
       {fly ? <Fly key={fly.key} text={fly.text} onEnd={() => setFly(null)} /> : null}
@@ -1317,7 +1368,7 @@ const makeStyles = (C) => StyleSheet.create({
   pillBtnT: { color: C.blue, fontSize: 15, fontWeight: '600' },
   weekHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
   month: { color: C.dim, fontSize: 14, fontWeight: '600', letterSpacing: 0.5 },
-  lv: { color: C.orange, fontSize: 13, fontWeight: '600', backgroundColor: C.card, borderRadius: 11, overflow: 'hidden', paddingHorizontal: 9, paddingVertical: 3 },
+  lv: { color: C.gold, fontSize: 13, fontWeight: '600', backgroundColor: C.card, borderRadius: 11, overflow: 'hidden', paddingHorizontal: 9, paddingVertical: 3 },
   week: { flexDirection: 'row', gap: 5, marginBottom: 16 },
   wd: { alignItems: 'center', backgroundColor: C.card, borderRadius: 15, paddingVertical: 8, borderWidth: 1, borderColor: C.line },
   wdT: { fontSize: 13 }, wdN: { fontSize: 17, fontWeight: '600' },
@@ -1339,9 +1390,11 @@ const makeStyles = (C) => StyleSheet.create({
   round: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, alignItems: 'center', justifyContent: 'center' },
   grab: { width: 40, height: 5, borderRadius: 3, backgroundColor: C.track, alignSelf: 'center', marginBottom: 12 },
   sec: { color: C.dim, fontSize: 14, fontWeight: '600', marginTop: 14, marginBottom: 8 },
+  themes: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8, marginBottom: 6 },
+  theme: { borderRadius: 16, borderWidth: 3, borderColor: C.line, padding: 10, gap: 8 }, swatch: { width: 20, height: 20, borderRadius: 10, borderWidth: 1 },
   sayTip: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 14 },
   sayMic: { width: 52, height: 52, borderRadius: 26, backgroundColor: C.orange, alignItems: 'center', justifyContent: 'center' },
-  fly: { position: 'absolute', top: '42%', left: 0, right: 0, alignItems: 'center' }, flyT: { color: C.orange, fontSize: 30, fontWeight: '700' },
+  fly: { position: 'absolute', top: '42%', left: 0, right: 0, alignItems: 'center' }, flyT: { color: C.gold, fontSize: 30, fontWeight: '700' },
   fabBox: { position: 'absolute', right: 18 }, tabPill: { position: 'absolute', left: 5, top: 5, bottom: 5, borderRadius: 28, backgroundColor: C.on },
   input: { backgroundColor: C.raise, color: C.text, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 18, marginBottom: 12 },
   hint: { color: C.dim, fontSize: 14, marginBottom: 12 },
@@ -1361,7 +1414,7 @@ const makeStyles = (C) => StyleSheet.create({
   menuB: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, borderRadius: 24, paddingHorizontal: 18, backgroundColor: C.raise },
   fab: { width: 58, height: 58, borderRadius: 29, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
   toast: { position: 'absolute', left: 18, right: 88, minHeight: 54, borderRadius: 18, backgroundColor: C.dark ? '#f2f2f7' : '#1c1c22', paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  toastT: { flex: 1, color: C.dark ? '#111' : '#fff', fontSize: 15 }, undo: { color: C.dark ? '#0066d6' : '#5eb0ff', fontSize: 15, fontWeight: '700' },
+  toastT: { flex: 1, color: C.dark ? '#111111' : '#ffffff', fontSize: 15 }, undo: { color: C.dark ? '#111111' : '#ffffff', textDecorationLine: 'underline', fontSize: 15, fontWeight: '700' },
   tabs: { position: 'absolute', left: 12, right: 12, height: 66, borderRadius: 33, backgroundColor: C.bar, borderWidth: 1, borderColor: C.line, flexDirection: 'row', padding: 5 },
   tab: { flex: 1, borderRadius: 28, alignItems: 'center', justifyContent: 'center', gap: 2 }, tabT: { color: C.text, fontSize: 12 },
 });
