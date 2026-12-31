@@ -1,0 +1,1123 @@
+// My day for iPhone, first version. Everything is stored on the phone; nothing is sent anywhere.
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { LinearGradient } from 'expo-linear-gradient';
+import * as Haptics from 'expo-haptics';
+import * as Notifications from 'expo-notifications';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator, Alert, AppState, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StatusBar,
+  StyleSheet, Switch, Text, TextInput, View,
+} from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle, SvgXml } from 'react-native-svg';
+
+const C = {
+  bg: '#05060c', card: '#17181f', raise: '#2c2c31', line: '#ffffff14', text: '#ffffff', dim: '#9a9aa3',
+  blue: '#0a84ff', orange: '#ff9f0a', red: '#ff453a', green: '#30d158', violet: '#bf5af2',
+};
+const KEY = 'myday-iphone-v1';
+const NATIVE = Platform.OS !== 'web';
+const MIN = 60e3;
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const XP = { reminder: 10, event: 20 };
+const PER_LEVEL = 200;
+
+// ---------- dates ----------
+const pad = (n) => (n < 10 ? '0' : '') + n;
+const hm = (t) => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const addDays = (t, n) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); };
+const dayStart = (t) => addDays(t, 0);
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+const monday = (t) => addDays(t, -((new Date(t).getDay() + 6) % 7));
+function dayLabel(t) {
+  if (sameDay(t, Date.now())) return 'Today';
+  if (sameDay(t, addDays(Date.now(), 1))) return 'Tomorrow';
+  if (sameDay(t, addDays(Date.now(), -1))) return 'Yesterday';
+  const d = new Date(t);
+  return DAY_NAMES[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()].slice(0, 3);
+}
+const onDay = (x, day) => x.at < addDays(day, 1).getTime() && Math.max(x.end || 0, x.at + 1) > dayStart(day).getTime();
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+// ---------- reads "call mum tomorrow at 17:00" (same code as the web app) ----------
+// Copied from Code.gs by make_localparse.py: reads dates and spoken reminders on the phone, no server trip.
+  var LocalParse = (function () {
+    function sameDay_(a, b) { a = new Date(a); b = new Date(b); return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
+// ============================================================
+// 3. Date finder (rule-based). Pure JavaScript, no Google calls.
+// ============================================================
+
+var MONTHS_ = {
+  // English
+  january: 0, jan: 0, february: 1, feb: 1, march: 2, mar: 2, april: 3, apr: 3, may: 4,
+  june: 5, jun: 5, july: 6, jul: 6, august: 7, aug: 7, september: 8, sept: 8, sep: 8,
+  october: 9, oct: 9, november: 10, nov: 10, december: 11, dec: 11,
+  // Hungarian
+  'január': 0, 'február': 1, febr: 1, 'március': 2, 'márc': 2, 'április': 3, 'ápr': 3,
+  'május': 4, 'máj': 4, 'június': 5, 'jún': 5, 'július': 6, 'júl': 6, augusztus: 7,
+  szeptember: 8, szept: 8, 'október': 9, okt: 9
+};
+
+var WEEKDAYS_ = {
+  sunday: 0, monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6,
+  'vasárnap': 0, 'hétfő': 1, 'hétfőn': 1, kedd: 2, kedden: 2, szerda: 3, 'szerdán': 3,
+  'csütörtök': 4, 'csütörtökön': 4, 'péntek': 5, 'pénteken': 5, szombat: 6, szombaton: 6
+};
+
+var DEADLINE_WORDS_ = /(deadline|due|until|no later than|by the end|határid|legkésőbb)/i;
+var EVENT_WORDS_ = /(meeting|appointment|call|interview|event|party|dinner|lunch|webinar|exam|találkoz|megbeszél|időpont|értekezlet|vizsga|esemény|hívás|ebéd|vacsora|buli|program)/i;
+
+function altOf_(obj) {
+  return Object.keys(obj).sort(function (a, b) { return b.length - a.length; }).join('|');
+}
+
+// "letter before/after" guards, because \b does not work with accented letters.
+var NL_ = '(?<![\\p{L}\\d])';
+var NR_ = '(?![\\p{L}])';
+
+function buildDateRegexes_() {
+  var M = '(' + altOf_(MONTHS_) + ')\\.?';
+  var W = '(' + altOf_(WEEKDAYS_) + ')';
+  var HU_SUFFIX = '(?:-?(?:án|én|ján|jén|jától|étől|ától|áig|éig|ig|a|e|i))?';
+  return [
+    // 2026-11-28  |  2026.11.28.  |  2026. 11. 28.
+    { type: 'ymd', re: new RegExp(NL_ + '(\\d{4})(?:-|\\.\\s?)(\\d{1,2})(?:-|\\.\\s?)(\\d{1,2})\\.?' + HU_SUFFIX, 'giu') },
+    // 28/11/2026  |  28.11.2026  (day first, European)
+    { type: 'dmy', re: new RegExp(NL_ + '(\\d{1,2})[./](\\d{1,2})[./](\\d{4}|\\d{2})(?!\\d)', 'giu') },
+    // November 28, 2026  |  2026. november 28-án  |  nov. 28.
+    { type: 'md', re: new RegExp(NL_ + '(?:(\\d{4})\\.?\\s+)?' + M + '\\s+(\\d{1,2})(?!\\d)(?:st|nd|rd|th|\\.)?' + HU_SUFFIX + '(?:,?\\s+(\\d{4}))?' + NR_, 'giu') },
+    // 28 November 2026  |  28th of Nov
+    { type: 'dm', re: new RegExp(NL_ + '(\\d{1,2})(?:st|nd|rd|th|\\.)?\\s+(?:of\\s+)?' + M + NR_ + '(?:,?\\s+(\\d{4}))?', 'giu') },
+    // today / tomorrow / holnap / holnapután / ma
+    { type: 'rel', re: new RegExp(NL_ + '(day after tomorrow|holnapután|tomorrow|holnap|today|tonight|ma este|ma)' + NR_, 'giu') },
+    // next Friday / on Friday / jövő pénteken / pénteken
+    { type: 'wd', re: new RegExp(NL_ + '(?:(next|this|on|coming|jövő|ezen a|e)\\s+)?' + W + NR_, 'giu') }
+  ];
+}
+
+var DATE_RES_ = buildDateRegexes_();
+
+var TIME_RE_ = new RegExp(
+  NL_ + '(?:(délután|du\\.|este|éjjel|reggel|délelőtt|de\\.)\\s*)?' +
+  '(?:at\\s+|@\\s*|kb\\.?\\s+)?' +
+  '(\\d{1,2})(?:[:.](\\d{2}))?' +
+  '\\s*(a\\.m\\.|p\\.m\\.|am|pm|órakor|órától|óráig|óra|-kor|-kör|-kot|-tól|-től|kor|h)?' + NR_,
+  'giu');
+
+var TIME_END_RE_ = new RegExp(
+  '^\\s*(?:-|–|to|until|till|és)\\s*(\\d{1,2})(?:[:.](\\d{2}))?\\s*(a\\.m\\.|p\\.m\\.|am|pm|óráig|-ig|ig)?',
+  'iu');
+
+function startOfDay_(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+function addDays_(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+
+function validDate_(y, m, d) {
+  var dt = new Date(y, m, d);
+  return (dt.getFullYear() === y && dt.getMonth() === m && dt.getDate() === d) ? dt : null;
+}
+
+/** Year missing: take the next occurrence (allow up to 7 days in the past). */
+function inferYear_(m, d, ref) {
+  var y = ref.getFullYear();
+  var dt = validDate_(y, m, d);
+  if (dt && dt < addDays_(startOfDay_(ref), -7)) dt = validDate_(y + 1, m, d);
+  return dt;
+}
+
+/** Turn a time match into {h, m} or null when it is just a number. */
+function parseTime_(tm) {
+  var prefix = (tm[1] || '').toLowerCase();
+  var h = parseInt(tm[2], 10);
+  var min = tm[3] ? parseInt(tm[3], 10) : 0;
+  var suffix = (tm[4] || '').toLowerCase();
+  if (!tm[3] && !suffix && !prefix) return null; // a bare number is not a time
+  if (!tm[3] && !suffix && prefix) return null;   // "du. 3" without -kor is too vague
+  if (h > 23 || min > 59) return null;
+  if ((suffix === 'pm' || suffix === 'p.m.') && h < 12) h += 12;
+  if ((suffix === 'am' || suffix === 'a.m.') && h === 12) h = 0;
+  if ((prefix === 'délután' || prefix === 'du.' || prefix === 'este') && h < 12) h += 12;
+  if (suffix === 'am' || suffix === 'a.m.' || suffix === 'pm' || suffix === 'p.m.') {
+    if (h > 23) return null;
+  }
+  return { h: h, m: min };
+}
+
+/** Find a time right after (preferred) or right before a date match. */
+function findTimeNear_(text, start, end) {
+  var after = text.slice(end, end + 35);
+  // Do not cross into another sentence.
+  after = after.split(/[\n;!?]|\.\s+[A-ZÁÉÍÓÖŐÚÜŰ]/)[0];
+  var found = scanTimes_(after, false);
+  if (found) { found.offset = end + found.index; return found; }
+  var beforeStart = Math.max(0, start - 30);
+  var before = text.slice(beforeStart, start);
+  var parts = before.split(/[\n;!?]|\.\s+(?=[A-ZÁÉÍÓÖŐÚÜŰ])/);
+  before = parts[parts.length - 1];
+  found = scanTimes_(before, true);
+  if (found) { found.offset = start - before.length + found.index; return found; }
+  return null;
+}
+
+function scanTimes_(s, takeLast) {
+  TIME_RE_.lastIndex = 0;
+  var tm, result = null;
+  while ((tm = TIME_RE_.exec(s)) !== null) {
+    var t = parseTime_(tm);
+    if (t) {
+      var r = { h: t.h, m: t.m, index: tm.index, length: tm[0].length, text: tm[0] };
+      var rest = s.slice(tm.index + tm[0].length);
+      var em = TIME_END_RE_.exec(rest);
+      if (em) {
+        var eh = parseInt(em[1], 10), emin = em[2] ? parseInt(em[2], 10) : 0;
+        var esuf = (em[3] || '').toLowerCase();
+        if ((esuf === 'pm' || esuf === 'p.m.') && eh < 12) eh += 12;
+        if (eh < t.h && t.h >= 12 && eh + 12 <= 23) eh += 12; // "3pm-4" -> 16:00
+        if (eh <= 23 && emin <= 59 && (eh > t.h || (eh === t.h && emin > t.m))) {
+          r.endH = eh; r.endM = emin; r.length += em[0].length; r.text += em[0];
+        }
+      }
+      result = r;
+      if (!takeLast) return result;
+    }
+    if (tm[0].length === 0) TIME_RE_.lastIndex++;
+  }
+  return result;
+}
+
+function resolveDateMatch_(type, m, ref) {
+  var y, mo, d;
+  switch (type) {
+    case 'ymd':
+      y = +m[1]; mo = +m[2] - 1; d = +m[3];
+      return validDate_(y, mo, d);
+    case 'dmy':
+      d = +m[1]; mo = +m[2] - 1; y = +m[3]; if (y < 100) y += 2000;
+      return validDate_(y, mo, d);
+    case 'md':
+      mo = MONTHS_[m[2].toLowerCase()]; d = +m[3];
+      y = m[1] ? +m[1] : (m[4] ? +m[4] : null);
+      return y ? validDate_(y, mo, d) : inferYear_(mo, d, ref);
+    case 'dm':
+      d = +m[1]; mo = MONTHS_[m[2].toLowerCase()];
+      return m[3] ? validDate_(+m[3], mo, d) : inferYear_(mo, d, ref);
+    case 'rel':
+      var w = m[1].toLowerCase();
+      if (w === 'tomorrow' || w === 'holnap') return addDays_(ref, 1);
+      if (w === 'day after tomorrow' || w === 'holnapután') return addDays_(ref, 2);
+      return startOfDay_(ref);
+    case 'wd':
+      var mod = (m[1] || '').toLowerCase();
+      var target = WEEKDAYS_[m[2].toLowerCase()];
+      var diff = (target - ref.getDay() + 7) % 7;
+      if (mod === 'next' || mod === 'jövő') {
+        // Next calendar week (weeks start on Monday): days until next Monday + weekday offset.
+        var toNextMonday = 8 - (ref.getDay() || 7);
+        return addDays_(ref, toNextMonday + (target + 6) % 7);
+      }
+      // Same weekday as today: "this Friday"/"pénteken" = today only with "this"/"e"; otherwise a week later.
+      if (diff === 0 && mod !== 'this' && mod !== 'ezen a' && mod !== 'e') diff = 7;
+      return addDays_(ref, diff);
+  }
+  return null;
+}
+
+/**
+ * Find dates/times in a text.
+ * @param {string} text
+ * @param {Date} ref  "now" for this text (an email's sent date, or the current time)
+ * @param {{looseTimes:boolean}=} opts  looseTimes: also treat a plain "14:30" with no date as today/tomorrow
+ *        (used for typed reminders; emails only do this for "3pm", "10 a.m.", "15 órakor" style times)
+ * @return {Array<{start:Date,end:Date,allDay:boolean,kind:string,confidence:number,matchedText:string,context:string,index:number}>}
+ */
+function findDates(text, ref, opts) {
+  opts = opts || {};
+  text = String(text || '');
+  ref = ref || new Date();
+  var raw = [];
+  DATE_RES_.forEach(function (def) {
+    def.re.lastIndex = 0;
+    var m;
+    while ((m = def.re.exec(text)) !== null) {
+      // Lowercase English "may" is usually the verb, not the month.
+      if ((def.type === 'md' || def.type === 'dm') && /(^|[^\p{L}])may\b/u.test(m[0])) continue;
+      var day = resolveDateMatch_(def.type, m, ref);
+      if (day) raw.push({ type: def.type, day: day, index: m.index, end: m.index + m[0].length, text: m[0] });
+    }
+  });
+
+  // Drop overlapping matches and weekday/relative words sitting next to a full date
+  // ("Friday, 28 November" -> keep only the full date).
+  var absolute = raw.filter(function (r) { return r.type !== 'rel' && r.type !== 'wd'; });
+  raw = raw.filter(function (r) {
+    if (r.type !== 'rel' && r.type !== 'wd') return true;
+    return !absolute.some(function (a) { return Math.abs(a.index - r.end) < 6 || Math.abs(r.index - a.end) < 6 || (r.index >= a.index && r.index < a.end); });
+  });
+  raw.sort(function (a, b) { return a.index - b.index || (b.end - b.index) - (a.end - a.index); });
+  var kept = [];
+  raw.forEach(function (r) {
+    var last = kept[kept.length - 1];
+    if (last && r.index < last.end) return; // overlap: keep the earlier/longer one
+    kept.push(r);
+  });
+
+  var results = [];
+  kept.forEach(function (r) {
+    var t = findTimeNear_(text, r.index, r.end);
+    var ctxStart = Math.max(0, r.index - 60), ctxEnd = Math.min(text.length, r.end + 60);
+    var context = text.slice(ctxStart, ctxEnd).replace(/\s+/g, ' ').trim();
+    var start, end, allDay;
+    if (t) {
+      start = new Date(r.day.getFullYear(), r.day.getMonth(), r.day.getDate(), t.h, t.m);
+      end = (t.endH !== undefined)
+        ? new Date(r.day.getFullYear(), r.day.getMonth(), r.day.getDate(), t.endH, t.endM)
+        : new Date(start.getTime() + 60 * 60000);
+      allDay = false;
+    } else {
+      start = startOfDay_(r.day);
+      end = addDays_(start, 1);
+      allDay = true;
+    }
+    var near = text.slice(Math.max(0, r.index - 40), Math.min(text.length, r.end + 40));
+    var justBefore = text.slice(Math.max(0, r.index - 15), r.index);
+    var kind = (DEADLINE_WORDS_.test(near) || /-?(ig|áig|éig)$/i.test(r.text.trim()) ||
+                /(^|\s)(by|before|till)\s+(the\s+)?$/i.test(justBefore)) ? 'deadline' : 'event';
+    var confidence = (r.type === 'rel' || r.type === 'wd') ? 0.45 : 0.6;
+    if (t) confidence += 0.25;
+    if (EVENT_WORDS_.test(near) || kind === 'deadline') confidence += 0.1;
+    var matchedText = (t ? (t.offset < r.index ? text.slice(t.offset, r.end) : text.slice(r.index, t.offset + t.length)) : r.text).trim();
+    results.push({
+      start: start, end: end, allDay: allDay, kind: kind,
+      confidence: Math.min(0.95, Math.round(confidence * 100) / 100),
+      matchedText: matchedText, context: context, index: r.index,
+      spanStart: Math.min(r.index, t ? t.offset : r.index),
+      spanEnd: Math.max(r.end, t ? t.offset + t.length : r.end)
+    });
+  });
+
+  // A time with no date ("call at 3pm") -> today, or tomorrow if that time has already passed.
+  var used = results.map(function (c) { return [c.spanStart, c.spanEnd]; })
+    .concat(raw.map(function (r) { return [r.index, r.end]; }));
+  TIME_RE_.lastIndex = 0;
+  var tm;
+  while ((tm = TIME_RE_.exec(text)) !== null) {
+    if (tm[0].length === 0) { TIME_RE_.lastIndex++; continue; }
+    var a = tm.index, b = tm.index + tm[0].length;
+    if (used.some(function (u) { return a < u[1] && b > u[0]; })) continue;
+    var t0 = parseTime_(tm);
+    if (!t0) continue;
+    var strong = /^(a\.m\.|p\.m\.|am|pm|órakor|óra|-kor|-kör|-kot)$/i.test(tm[4] || '');
+    if (!strong && !opts.looseTimes) continue;
+    var st = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate(), t0.h, t0.m);
+    if (st <= ref) st = addDays_(st, 1), st = new Date(st.getFullYear(), st.getMonth(), st.getDate(), t0.h, t0.m);
+    var full = scanTimes_(text.slice(a), false); // picks up an end time like "3pm-4pm"
+    var en = (full && full.index === 0 && full.endH !== undefined)
+      ? new Date(st.getFullYear(), st.getMonth(), st.getDate(), full.endH, full.endM)
+      : new Date(st.getTime() + 60 * 60000);
+    var spanEnd = a + (full && full.index === 0 ? full.length : tm[0].length);
+    var nearT = text.slice(Math.max(0, a - 40), Math.min(text.length, b + 40));
+    results.push({
+      start: st, end: en, allDay: false, kind: DEADLINE_WORDS_.test(nearT) ? 'deadline' : 'event',
+      confidence: EVENT_WORDS_.test(nearT) ? 0.55 : 0.45,
+      matchedText: text.slice(a, spanEnd).trim(),
+      context: text.slice(Math.max(0, a - 60), Math.min(text.length, b + 60)).replace(/\s+/g, ' ').trim(),
+      index: a, spanStart: a, spanEnd: spanEnd
+    });
+    used.push([a, spanEnd]);
+    TIME_RE_.lastIndex = spanEnd;
+  }
+  results.sort(function (x, y) { return x.index - y.index; });
+
+  // Same start twice -> keep the more confident one.
+  var seen = {};
+  return results.filter(function (c) {
+    var k = c.start.getTime() + '|' + c.allDay;
+    if (seen[k]) return false;
+    seen[k] = true;
+    return true;
+  });
+}
+
+/** For quick capture: "holnap 9:00 hívd fel a bankot" -> title "hívd fel a bankot". */
+function titleWithoutDate_(text, cand) {
+  if (!cand) return text.trim();
+  var t = (text.slice(0, cand.spanStart) + ' ' + text.slice(cand.spanEnd))
+    .replace(/\s+(on|at|by|-kor)\s*$/i, '')
+    .replace(/^\s*[,.:\-–]+\s*/, '')
+    .replace(/\s*[,.:\-–]+\s*$/, '')
+    .replace(/\s+/g, ' ').trim();
+  return t || text.trim();
+}
+
+function cleanSubject_(s) {
+  return String(s || '').replace(/^\s*((re|fw|fwd|vá|tov)\s*:\s*)+/i, '').trim() || '(no subject)';
+}
+
+
+// ---- Voice (or typed) quick add ----
+var SPOKEN_LEAD_ = /^\s*(please\s+)?(remind me (to|that|about)?|reminder:?|don'?t forget (to)?|emlékeztess(?:\s+(arra|hogy))*|ne felejtsem(?:\s+el)?|ne felejtsd(?:\s+el)?)\s*/i;
+var NOTE_LEAD_ = /^\s*(note|jegyzet|write down|jegyezd fel)\s*[:,-]?\s*/i;
+
+// ---- Spoken times: "six", "6 o'clock", "half past six", "quarter to seven", "seven thirty", "hatkor", "fél hat", "in 20 minutes" ----
+var SPOKEN_NUM_ = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, noon: 12, midnight: 0,
+  egy: 1, kettő: 2, ketto: 2, két: 2, ket: 2, három: 3, harom: 3, négy: 4, negy: 4, öt: 5, ot: 5, hat: 6, hét: 7, het: 7, nyolc: 8, kilenc: 9, tíz: 10, tiz: 10,
+  tizenegy: 11, tizenkettő: 12, tizenketto: 12, tizenkét: 12, tizenket: 12 };
+var SPOKEN_MIN_ = { 'o\'clock': 0, oclock: 0, five: 5, ten: 10, fifteen: 15, twenty: 20, 'twenty five': 25, thirty: 30, 'thirty five': 35, forty: 40, 'forty five': 45, fifty: 50, 'fifty five': 55 };
+var SPOKEN_COUNT_ = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, forty: 40, 'forty five': 45, fifty: 50, sixty: 60, egy: 1, két: 2, ket: 2, három: 3, harom: 3, öt: 5, ot: 5, tíz: 10, tiz: 10, tizenöt: 15, tizenot: 15, húsz: 20, husz: 20, harminc: 30 };
+function spokenTime_(text) {
+  var t = String(text), m, W = '[a-záéíóöőúüű]+';
+  var hour = function (x) { x = String(x).toLowerCase(); return /^\d+$/.test(x) ? Number(x) : SPOKEN_NUM_.hasOwnProperty(x) ? SPOKEN_NUM_[x] : null; };
+  var mer = function (x) { if (!x) return ''; x = x.toLowerCase().replace(/[.\s]/g, ''); return /^(pm|este|délután|delutan|in the evening|in the afternoon|tonight)$/.test(x) ? 'pm' : /^(am|reggel|délelőtt|delelott|in the morning)$/.test(x) ? 'am' : ''; };
+  var MER = '(?:\\s*(a\\.?m\\.?|p\\.?m\\.?|in the morning|in the afternoon|in the evening|tonight))?';
+  var out = function (h, mi, a, b, me) { if (h == null || h > 23 || mi > 59) return null; return { h: h, m: mi, start: a, end: b, mer: mer(me) }; };
+  // in 20 minutes / in an hour / in half an hour / 20 perc múlva / egy óra múlva / fél óra múlva
+  if ((m = /\b(in\s+)(half an hour|an? hour and a half|(\d+|[a-z]+(?: five)?)\s*(minutes?|mins?|hours?|hrs?))\b/i.exec(t))) {
+    var q = m[2].toLowerCase(), n = m[3] ? (/^\d+$/.test(m[3]) ? Number(m[3]) : SPOKEN_COUNT_[m[3].toLowerCase()]) : 0;
+    var mins = q === 'half an hour' ? 30 : /hour and a half/.test(q) ? 90 : n ? (/^h/i.test(m[4]) ? n * 60 : n) : 0;
+    if (mins) return { inMin: mins, start: m.index, end: m.index + m[0].length };
+  }
+  if ((m = new RegExp('\\b(fél óra|(\\d+|' + W + ')\\s*(perc|óra))\\s*múlva\\b', 'i').exec(t))) {
+    var hn = m[1].toLowerCase() === 'fél óra' ? 30 : (/^\d+$/.test(m[2]) ? Number(m[2]) : SPOKEN_COUNT_[m[2].toLowerCase()]) * (/^ó/i.test(m[3]) ? 60 : 1);
+    if (hn) return { inMin: hn, start: m.index, end: m.index + m[0].length };
+  }
+  // half past six / quarter past six / quarter to seven / ten past six / twenty to seven
+  if ((m = new RegExp('\\b(?:at\\s+)?(half|quarter|\\d{1,2}|ten|five|twenty|twenty five)\\s+(past|after|to|till|before)\\s+(\\d{1,2}|' + W + ')' + MER, 'i').exec(t))) {
+    var hh = hour(m[3]), mm = { half: 30, quarter: 15, ten: 10, five: 5, twenty: 20, 'twenty five': 25 }[m[1].toLowerCase()] || Number(m[1]);
+    if (hh != null && !isNaN(mm)) { if (/^(to|till|before)$/i.test(m[2])) { hh = (hh + 23) % 24; mm = 60 - mm; } return out(hh, mm, m.index, m.index + m[0].length, m[4]); }
+  }
+  // Hungarian: fél hat (5:30), negyed hat (5:15), háromnegyed hat (5:45), with optional -kor
+  if ((m = new RegExp('\\b(fél|negyed|háromnegyed)\\s+(' + W + '|\\d{1,2})(?:kor|ra|re)?\\b', 'i').exec(t)) && hour(m[2].replace(/(kor|ra|re)$/i, '')) != null) {
+    var hb = hour(m[2].replace(/(kor|ra|re)$/i, '')), k = m[1].toLowerCase();
+    return out((hb + 23) % 24, k === 'fél' ? 30 : k === 'negyed' ? 15 : 45, m.index, m.index + m[0].length, '');
+  }
+  // 5:15, 17.30, 6 o'clock, six o'clock, seven thirty, at six, at 6 pm
+  if ((m = /\b(?:at\s+|@\s*|around\s+|about\s+)?(\d{1,2})[:.](\d{2})(?:\s*(?:órakor|kor))?(\s*(?:a\.?m\.?|p\.?m\.?))?/i.exec(t))) return out(Number(m[1]), Number(m[2]), m.index, m.index + m[0].length, m[3]);
+  if ((m = new RegExp('\\b(?:at\\s+|around\\s+|about\\s+)?(\\d{1,2}|' + W + ")\\s*(o'?clock|o’clock)" + MER, 'i').exec(t)) && hour(m[1]) != null) return out(hour(m[1]), 0, m.index, m.index + m[0].length, m[3]);
+  if ((m = new RegExp('\\b(?:at\\s+|around\\s+|about\\s+)(\\d{1,2}|' + W + ')(?:\\s+(fifteen|thirty|forty five|forty-five|forty|twenty|ten|fifty|oh five|\\d{2}))?' + MER + '\\b', 'i').exec(t)) && hour(m[1]) != null) {
+    var mi2 = m[2] ? (/^\d+$/.test(m[2]) ? Number(m[2]) : m[2].toLowerCase() === 'oh five' ? 5 : SPOKEN_MIN_[m[2].toLowerCase().replace('-', ' ')]) : 0;
+    return out(hour(m[1]), mi2 || 0, m.index, m.index + m[0].length, m[3]);
+  }
+  if ((m = /\b(\d{1,2})\s*(a\.?m\.?|p\.?m\.?)/i.exec(t))) return out(Number(m[1]), 0, m.index, m.index + m[0].length, m[2]);
+  // Hungarian: hatkor, 6-kor, 6 órakor, hat órakor, este hatkor
+  var reHu = new RegExp('\\b(?:(reggel|délelőtt|délután|este)\\s+)?(\\d{1,2}|' + W + ')(?:\\s*(?:óra)?kor|\\s*-\\s*kor|\\s+órakor)\\b', 'ig');
+  while ((m = reHu.exec(t))) {
+    var w2 = m[2].replace(/kor$/i, ''), hk = hour(w2) != null ? hour(w2) : hour(m[2]);
+    if (hk != null) return out(hk, 0, m.index, m.index + m[0].length, m[1]);
+  }
+  return null;
+}
+/** Turn a spoken hour into a real time: "six" said at 17:00 means 18:00 today, said at 19:00 means 6:00 tomorrow. */
+function spokenDue_(st, day, now, dayGiven) {
+  if (st.inMin) return new Date(now.getTime() + st.inMin * 60000);
+  var h = st.h;
+  if (st.mer === 'pm' && h < 12) h += 12;
+  if (st.mer === 'am' && h === 12) h = 0;
+  var at = function (d, hh) { return new Date(d.getFullYear(), d.getMonth(), d.getDate(), hh, st.m); };
+  if (st.mer || h === 0 || h > 12) {
+    var d1 = at(day, h);
+    if (!dayGiven && d1 < now) d1 = at(addDays_(day, 1), h);
+    return d1;
+  }
+  // 1-12 with no am/pm: the next time it comes round, skipping the small hours (0-5), which nobody means
+  var cands = (h === 12 ? [12] : [h, h + 12]).filter(function (hh) { return hh >= 6; });
+  if (dayGiven && !sameDay_(day, now)) return at(day, h <= 6 ? h + 12 : h);
+  var best = null;
+  [0, 1].forEach(function (k) { cands.forEach(function (hh) { var d = at(addDays_(startOfDay_(now), k), hh); if (d >= now && (!best || d < best)) best = d; }); });
+  return best;
+}
+
+/** Work out what a spoken sentence means, without saving anything. */
+function apiParseSpoken(text) {
+  text = String(text || '').trim();
+  if (!text) throw new Error('Nothing was heard. Try again or type it.');
+  if (NOTE_LEAD_.test(text)) return { type: 'note', text: text.replace(NOTE_LEAD_, '') };
+  var wantsReminder = SPOKEN_LEAD_.test(text);
+  var clean = text.replace(SPOKEN_LEAD_, '');
+  var now = new Date(), st = spokenTime_(clean);
+  if (st) {
+    var rest = (clean.slice(0, st.start) + ' ' + clean.slice(st.end)).replace(/\s+/g, ' ').trim();
+    var dc = findDates(rest, now)[0], day = startOfDay_(now), given = false;
+    if (dc) { day = startOfDay_(dc.start); given = true; rest = titleWithoutDate_(rest, dc) || rest; }
+    var due2 = spokenDue_(st, day, now, given);
+    var title2 = rest.replace(/^\s*(at|on|by|to)\s+/i, '').replace(/\s+(at|on|by|to|today|ma)\s*$/i, '').replace(/^\s*(today|ma)\s+/i, '').replace(/\s{2,}/g, ' ').trim() || clean;
+    title2 = title2.charAt(0).toUpperCase() + title2.slice(1);
+    return { type: 'reminder', title: title2, due: due2.toISOString(), past: due2 < now };
+  }
+  var c = findDates(clean, now, { looseTimes: true })[0];
+  if (c) {
+    var due = c.start;
+    if (c.allDay) due = new Date(due.getFullYear(), due.getMonth(), due.getDate(), 9, 0);
+    var title = (titleWithoutDate_(clean, c) || clean)
+      .replace(/\s+(at|@|around|about|kb\.?|körül)?\s*\d{1,2}([:.]\d{2})?\s*(am|pm|a\.m\.|p\.m\.|órakor|kor)?\s*$/i, '')
+      .replace(/^\s*(at|on|by)\s+/i, '').trim() || clean;
+    title = title.charAt(0).toUpperCase() + title.slice(1);
+    return { type: 'reminder', title: title, due: due.toISOString(), past: due < new Date() };
+  }
+  if (wantsReminder) {
+    var t = clean.charAt(0).toUpperCase() + clean.slice(1);
+    return { type: 'reminder', title: t, due: '', needsTime: true };
+  }
+  return { type: 'note', text: text };
+}
+
+    return apiParseSpoken;
+  })();
+function readTime(text) {
+  try {
+    const p = LocalParse(text);
+    return p && p.type === 'reminder' && p.due ? { title: p.title, at: new Date(p.due).getTime() } : null;
+  } catch (e) { return null; }
+}
+
+// ---------- panda (same drawing as the web app) ----------
+function panda(expr) {
+    var K = '#2b2830', W = '#ffffff', P = '#ff9cb5';
+    // big glossy eye (no white ring, so it never stares)
+    var eye = function (x, y) {
+      return '<ellipse cx="' + x + '" cy="' + y + '" rx="5.6" ry="6.4" fill="#0b0b0f"/>' +
+        '<circle cx="' + (x + 1.9) + '" cy="' + (y - 2.4) + '" r="2.3" fill="' + W + '"/>' +
+        '<circle cx="' + (x - 2) + '" cy="' + (y + 2.4) + '" r="1.05" fill="' + W + '" opacity=".85"/>';
+    };
+    var smileEye = function (x, y) { return '<path d="M' + (x - 5) + ' ' + (y + 1.5) + ' q5 -6.5 10 0" stroke="' + W + '" stroke-width="2.6" fill="none" stroke-linecap="round"/>'; };
+    var shutEye = function (x, y) { return '<path d="M' + (x - 5) + ' ' + (y - 0.5) + ' q5 5 10 0" stroke="' + W + '" stroke-width="2.4" fill="none" stroke-linecap="round"/>'; };
+    var L = 36, R = 64, EY = 60; // eye centres
+    var eyes, mouth, extra = '', cheeks = 0.7, brow = '';
+    switch (expr) {
+      case 'excited':
+        eyes = smileEye(L, EY) + smileEye(R, EY);
+        mouth = '<path d="M44.5 73 q5.5 8 11 0 z" fill="' + K + '"/><path d="M47 75.6 q3 2.6 6 0 q-3 2.4 -6 0z" fill="' + P + '"/>';
+        extra = '<path d="M88 16 l1.8 4.4 4.4 1.8 -4.4 1.8 -1.8 4.4 -1.8 -4.4 -4.4 -1.8 4.4 -1.8z" fill="#ffd60a"/><path d="M10 34 l1.3 3.2 3.2 1.3 -3.2 1.3 -1.3 3.2 -1.3 -3.2 -3.2 -1.3 3.2 -1.3z" fill="#ffd60a"/>';
+        cheeks = 0.95; break;
+      case 'sleepy':
+        eyes = shutEye(L, EY + 1) + shutEye(R, EY + 1);
+        mouth = '<ellipse cx="50" cy="74.5" rx="2.2" ry="1.8" fill="' + K + '"/>';
+        extra = '<text x="78" y="26" font-family="-apple-system,system-ui,sans-serif" font-weight="800" font-size="12" fill="#9d9df5">z</text><text x="87" y="16" font-family="-apple-system,system-ui,sans-serif" font-weight="800" font-size="8.5" fill="#9d9df5">z</text>';
+        cheeks = 0.5; break;
+      case 'worried':
+        eyes = eye(L, EY + 1) + eye(R, EY + 1);
+        brow = '<path d="M30 46.5 q5 -3.2 9.5 -0.6" stroke="' + K + '" stroke-width="2.2" fill="none" stroke-linecap="round"/><path d="M60.5 45.9 q4.5 -2.6 9.5 0.6" stroke="' + K + '" stroke-width="2.2" fill="none" stroke-linecap="round"/>';
+        mouth = '<path d="M46.5 75 q3.5 -2.6 7 0" stroke="' + K + '" stroke-width="2.1" fill="none" stroke-linecap="round"/>';
+        extra = '<path d="M83 50 q3.6 5.4 0 8 q-3.6 -2.6 0 -8z" fill="#7fd8ff"/>';
+        cheeks = 0.55; break;
+      case 'proud':
+        eyes = eye(L, EY) + smileEye(R, EY);
+        mouth = '<path d="M44 71.5 q6 7 12 0" stroke="' + K + '" stroke-width="2.4" fill="none" stroke-linecap="round"/>';
+        extra = '<path d="M86 13 l2.4 5 5.4.8 -3.9 3.8 .9 5.4 -4.8 -2.6 -4.8 2.6 .9 -5.4 -3.9 -3.8 5.4 -.8z" fill="#ffd60a"/>';
+        cheeks = 0.9; break;
+      default: // happy
+        eyes = eye(L, EY) + eye(R, EY);
+        mouth = '<path d="M45.5 72 q2.25 2.6 4.5 0 q2.25 2.6 4.5 0" stroke="' + K + '" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>';
+    }
+    return '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      // ears: small and round, set wide
+      '<circle cx="22" cy="24" r="11" fill="' + K + '"/><circle cx="78" cy="24" r="11" fill="' + K + '"/>' +
+      '<circle cx="23" cy="25" r="5" fill="#4a3f47"/><circle cx="77" cy="25" r="5" fill="#4a3f47"/>' +
+      // head: wide and soft
+      '<circle cx="50" cy="56" r="40" fill="' + W + '"/>' +
+      '<ellipse cx="50" cy="66" rx="33" ry="26" fill="#f7f6fa"/>' +
+      '<circle cx="50" cy="56" r="40" fill="none" stroke="rgba(0,0,0,.07)" stroke-width="1.2"/>' +
+      // soft droopy eye patches (teardrop, tilted outwards and down)
+      '<path d="M' + (L + 7) + ' ' + (EY - 8) + ' C' + (L + 11) + ' ' + (EY + 2) + ' ' + (L + 4) + ' ' + (EY + 12) + ' ' + (L - 5) + ' ' + (EY + 10) + ' C' + (L - 12) + ' ' + (EY + 8) + ' ' + (L - 10) + ' ' + (EY - 4) + ' ' + (L - 4) + ' ' + (EY - 9) + ' C' + (L - 1) + ' ' + (EY - 11) + ' ' + (L + 4) + ' ' + (EY - 11) + ' ' + (L + 7) + ' ' + (EY - 8) + 'z" fill="' + K + '"/>' +
+      '<path d="M' + (R - 7) + ' ' + (EY - 8) + ' C' + (R - 11) + ' ' + (EY + 2) + ' ' + (R - 4) + ' ' + (EY + 12) + ' ' + (R + 5) + ' ' + (EY + 10) + ' C' + (R + 12) + ' ' + (EY + 8) + ' ' + (R + 10) + ' ' + (EY - 4) + ' ' + (R + 4) + ' ' + (EY - 9) + ' C' + (R + 1) + ' ' + (EY - 11) + ' ' + (R - 4) + ' ' + (EY - 11) + ' ' + (R - 7) + ' ' + (EY - 8) + 'z" fill="' + K + '"/>' +
+      brow + eyes +
+      '<ellipse cx="24" cy="73" rx="6.5" ry="4" fill="' + P + '" opacity="' + cheeks + '"/><ellipse cx="76" cy="73" rx="6.5" ry="4" fill="' + P + '" opacity="' + cheeks + '"/>' +
+      // tiny round nose with a shine
+      '<ellipse cx="50" cy="67.6" rx="3.6" ry="2.6" fill="' + K + '"/><ellipse cx="49" cy="66.8" rx="1.2" ry=".7" fill="' + W + '" opacity=".6"/>' +
+      mouth + extra + '</svg>';
+  }
+function Panda({ mood, size = 56 }) {
+  return <SvgXml xml={panda(mood).replace(/ aria-hidden="true"/, '')} width={size} height={size} />;
+}
+
+// ---------- phone things ----------
+const buzz = () => { if (NATIVE) Haptics.selectionAsync().catch(() => {}); };
+const cheer = () => { if (NATIVE) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}); };
+if (NATIVE) {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+  });
+}
+async function askToNotify() {
+  if (!NATIVE) return true;
+  const now = await Notifications.getPermissionsAsync();
+  if (now.granted) return true;
+  return (await Notifications.requestPermissionsAsync()).granted;
+}
+/** Everything that should still ring, soonest first. iPhones keep at most 64 waiting. */
+function alarmsFor(db, now) {
+  const out = [];
+  db.items.forEach((x) => {
+    if (x.done || x.allDay) return;
+    const at = x.type === 'event' ? x.at - 10 * MIN : x.at;
+    if (at > now) out.push({ id: x.id, at, title: x.title, body: x.type === 'event' ? 'Starts at ' + hm(x.at) : 'Reminder · ' + hm(x.at) });
+  });
+  const f = db.focus;
+  if (f && f.limit && !f.pausedAt) {
+    const at = f.startedAt + f.pausedMs + f.limit;
+    if (at > now) out.push({ id: 'focus', at, title: 'Focus time is up', body: f.title });
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, 60);
+}
+let alarmQueue = Promise.resolve();
+function syncAlarms(db) {
+  if (!NATIVE) return;
+  alarmQueue = alarmQueue.then(async () => {
+    if (!(await Notifications.getPermissionsAsync()).granted) return;
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    for (const a of alarmsFor(db, Date.now())) {
+      await Notifications.scheduleNotificationAsync({
+        identifier: a.id,
+        content: { title: a.title, body: a.body, sound: true },
+        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(a.at) },
+      });
+    }
+  }).catch(() => {});
+}
+
+// ---------- focus ----------
+const PEP = ['One thing at a time. You are doing it.', 'Messy progress still counts.', 'I am right here with you.', 'Just the next small step.', 'Slow is fine.', 'Look at you go.'];
+var STEP_KITS = [
+    [/stud|learn|homework|exam|test|revise|read|tanul|házi|vizsga|olvas|dolgozat|zh\b/i, ['Clear the desk and put the phone face down', 'Open the book or notes at the right page', 'Read one page or one section', 'Write down 3 key points from it', 'Test yourself on those 3 points']],
+    [/clean|tidy|wash|dish|laundry|vacuum|takarít|rendet|mosogat|mosás|porszív|pakol/i, ['Put on some music', 'Pick up 10 things and put them away', 'Clear one surface completely', 'Wipe it down', 'Take out the trash']],
+    [/e-?mail|write|message|reply|letter|text\b|ír|levél|üzenet|válaszol|email/i, ['Open a blank draft', 'Write one rough sentence saying what you need', 'Add the details, messy is fine', 'Read it once and fix the obvious bits', 'Send it']],
+    [/call|phone|ring|appointment|book a|hív|telefon|időpont/i, ['Find the number', 'Write down the one thing you need to ask', 'Dial', 'Write down what they said']],
+    [/pay|bill|tax|invoice|bank|subscription|számla|fizet|adó|utal|befizet/i, ['Find the bill or log in', 'Check the amount and the due date', 'Make the payment', 'Save the receipt']],
+    [/shop|buy|grocer|order|vásárol|bevásárl|vesz|rendel|ajándék|present|gift/i, ['Write a short list', 'Check what you already have', 'Pick the shop or site', 'Get it done']],
+    [/project|essay|report|presentation|slides|code|build|design|plan|projekt|esszé|beszámoló|prezentáció|program|terv/i, ['Write the goal in one sentence', 'List the 3 main parts', 'Make the roughest possible version of part 1', 'Improve part 1 for 10 minutes', 'Write down what comes next']],
+    [/gym|workout|run\b|running|exercise|train|walk|edz|fut|sport|tornáz|séta/i, ['Put on your workout clothes', 'Fill a water bottle', 'Warm up for 5 minutes', 'Do the main part', 'Stretch for 2 minutes']],
+    [/cook|meal|dinner|lunch|breakfast|bake|főz|vacsor|ebéd|reggeli|süt/i, ['Pick what to make', 'Get the ingredients out', 'Prep everything', 'Cook it', 'Clean as you go']]
+  ];
+function stepsFor(title) {
+  const kit = STEP_KITS.find((k) => k[0].test(title));
+  return kit ? kit[1] : ['Get what you need in front of you', 'Do the smallest first piece', 'Keep going for 5 minutes', 'Check what is left'];
+}
+const elapsed = (f, now) => Math.max(0, (f.pausedAt || now) - f.startedAt - f.pausedMs);
+function clock(ms) {
+  const s = Math.max(0, Math.round(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60);
+}
+
+// ---------- small building blocks ----------
+function Btn({ label, onPress, kind = 'grey', small, flex, disabled }) {
+  const bg = kind === 'blue' ? C.blue : kind === 'red' ? '#ff453a22' : C.raise;
+  return (
+    <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [s.btn, small && s.btnSm, flex && { flex: 1 }, { backgroundColor: bg, opacity: disabled ? 0.4 : pressed ? 0.7 : 1 }]}>
+      <Text numberOfLines={1} style={[s.btnT, small && { fontSize: 14 }, kind === 'red' && { color: C.red }]}>{label}</Text>
+    </Pressable>
+  );
+}
+function Chip({ label, on, onPress, color = C.blue }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ selected: !!on }} onPress={onPress} style={[s.chip, on && { backgroundColor: color }]}>
+      <Text style={[s.chipT, on && color === C.orange && { color: '#1c1000' }]}>{label}</Text>
+    </Pressable>
+  );
+}
+function IconBtn({ name, label, onPress, color = C.blue }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={6} onPress={onPress} style={({ pressed }) => [s.icon, pressed && { opacity: 0.6 }]}>
+      <Ionicons name={name} size={22} color={color} />
+    </Pressable>
+  );
+}
+function Head({ title, children }) {
+  return <View style={s.head}><Text style={s.h1} numberOfLines={1}>{title}</Text>{children}</View>;
+}
+function Sheet({ title, onClose, action, onAction, children }) {
+  const inset = useSafeAreaInsets();
+  return (
+    <Modal transparent visible animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, justifyContent: 'flex-end' }}>
+        <Pressable accessibilityLabel="Close" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0' }]} onPress={onClose} />
+        <View style={[s.sheet, { paddingBottom: inset.bottom + 16, maxHeight: '88%' }]}>
+          <View style={s.sheetHead}>
+            <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10}><Text style={s.link}>Cancel</Text></Pressable>
+            <Text style={s.sheetT}>{title}</Text>
+            <Pressable accessibilityRole="button" onPress={onAction} hitSlop={10}><Text style={[s.link, { fontWeight: '700' }]}>{action}</Text></Pressable>
+          </View>
+          <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+// ---------- add or change a reminder or event ----------
+function quickTimes() {
+  const n = new Date(), hour = new Date(n.getTime() + 60 * MIN);
+  hour.setMinutes(Math.ceil(hour.getMinutes() / 5) * 5, 0, 0);
+  const eve = new Date(n.getFullYear(), n.getMonth(), n.getDate(), 19, 0);
+  const t = addDays(n, 1);
+  t.setHours(9);
+  return [['In 1 hour', hour.getTime()]].concat(eve > n ? [['This evening', eve.getTime()]] : [], [['Tomorrow 9:00', t.getTime()]]);
+}
+function ItemSheet({ item, onClose, onSave, onDelete }) {
+  const isNew = !item.id, event = item.type === 'event';
+  const [title, setTitle] = useState(item.title || '');
+  const [at, setAt] = useState(item.at);
+  const [len, setLen] = useState(item.end ? Math.max(15, Math.round((item.end - item.at) / MIN)) : 60);
+  const [allDay, setAllDay] = useState(!!item.allDay);
+  const [place, setPlace] = useState(item.place || '');
+  const [touched, setTouched] = useState(!isNew);
+  const [error, setError] = useState('');
+  const found = touched ? null : readTime(title);
+  const when = found ? found.at : at;
+  const pick = (t) => { setTouched(true); setAt(t); setError(''); };
+  function save() {
+    const name = (found && found.title ? found.title : title).trim();
+    if (!name) return setError(event ? 'Give the event a name first.' : 'Write what to remind you about first.');
+    if (!event && when <= Date.now() && (isNew || when !== item.at)) return setError('That time has already passed. Pick a later one.');
+    const start = allDay && event ? dayStart(when).getTime() : when;
+    onSave({
+      ...item, title: name, at: start,
+      ...(event ? { allDay, place: place.trim(), end: allDay ? addDays(start, 1).getTime() : start + len * MIN } : {}),
+    });
+  }
+  return (
+    <Sheet title={(isNew ? 'New ' : 'Edit ') + item.type} action={isNew ? 'Add' : 'Save'} onClose={onClose} onAction={save}>
+      <TextInput style={s.input} value={title} onChangeText={(t) => { setTitle(t); setError(''); }} autoFocus={isNew} placeholderTextColor={C.dim}
+        placeholder={event ? 'Football practice Friday 16:00' : 'Call mum tomorrow at 17:00'} returnKeyType="done" onSubmitEditing={save} maxLength={200} />
+      {found ? <Text style={s.hint}>Time found: {dayLabel(found.at)} {hm(found.at)}. Saved as “{found.title}”.</Text> : null}
+      {!event ? <View style={s.wrap}>{quickTimes().map(([l, t]) => <Chip key={l} label={l} on={when === t} onPress={() => pick(t)} />)}</View> : null}
+      {event ? (
+        <View style={s.row}><Text style={s.rowT}>All day</Text><Switch accessibilityLabel="All day" value={allDay} onValueChange={setAllDay} trackColor={{ true: C.blue }} /></View>
+      ) : null}
+      <View style={s.row}>
+        <Text style={s.rowT}>When</Text>
+        {NATIVE ? (
+          <DateTimePicker value={new Date(when)} mode={allDay && event ? 'date' : 'datetime'} display="compact" themeVariant="dark" is24Hour locale="en_GB"
+            onChange={(e, d) => { if (d) { const x = new Date(d); x.setSeconds(0, 0); pick(x.getTime()); } }} />
+        ) : <Text style={s.dim}>{dayLabel(when)} {hm(when)}</Text>}
+      </View>
+      {event && !allDay ? (
+        <View style={s.wrap}>{[...new Set([30, 60, 90, 120, len])].sort((a, b) => a - b).map((m) => (
+          <Chip key={m} label={m % 60 ? (m > 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min') : m / 60 + ' h'} on={len === m} onPress={() => setLen(m)} />
+        ))}</View>
+      ) : null}
+      {event ? <TextInput style={[s.input, { fontSize: 16 }]} value={place} onChangeText={setPlace} placeholder="Place (optional)" placeholderTextColor={C.dim} maxLength={120} /> : null}
+      {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
+      {!isNew ? <View style={{ marginTop: 10 }}><Btn label={'Delete ' + item.type} kind="red" onPress={() => onDelete(item)} /></View> : null}
+    </Sheet>
+  );
+}
+function NoteSheet({ note, onClose, onSave, onDelete }) {
+  const [text, setText] = useState(note.text || '');
+  return (
+    <Sheet title={note.id ? 'Edit note' : 'New note'} action="Save" onClose={onClose} onAction={() => (text.trim() ? onSave({ ...note, text: text.trim() }) : onClose())}>
+      <TextInput style={[s.input, { minHeight: 160, fontSize: 17, textAlignVertical: 'top' }]} multiline autoFocus={!note.id} value={text} onChangeText={setText} placeholder="Write anything" placeholderTextColor={C.dim} />
+      {note.id ? <Btn label="Delete note" kind="red" onPress={() => onDelete(note)} /> : null}
+    </Sheet>
+  );
+}
+
+// ---------- one reminder or event in a list ----------
+function ItemCard({ x, now, onToggle, onOpen }) {
+  const late = x.type === 'reminder' && !x.done && x.at < now;
+  const live = x.type === 'event' && !x.allDay && !x.done && x.at <= now && x.end > now;
+  const over = x.type === 'event' && x.end <= now;
+  const sub = x.done ? 'Done' : late ? 'Missed, you can still finish it' : x.type === 'event'
+    ? [x.allDay ? '' : live ? 'Now, until ' + hm(x.end) : 'Until ' + hm(x.end), x.place].filter(Boolean).join(' · ') : 'Reminder · +' + XP.reminder + ' XP';
+  return (
+    <View style={s.line}>
+      <Text style={s.time}>{x.allDay ? 'All day' : hm(x.at)}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={'Edit ' + x.title} onPress={() => onOpen(x)}
+        style={[s.card, s.item, late && { borderColor: C.orange, borderWidth: 2 }, live && { borderColor: C.blue, borderWidth: 2 }, (x.done || over) && { opacity: 0.5 }]}>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: !!x.done }} accessibilityLabel={(x.done ? 'Undo ' : 'Finish ') + x.title} hitSlop={10} onPress={() => onToggle(x)}
+          style={[s.check, { borderColor: x.done ? C.green : x.type === 'event' ? C.blue : C.red }, x.done && { backgroundColor: C.green }]}>
+          {x.done ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <Text style={[s.itemT, x.done && { textDecorationLine: 'line-through' }]}>{x.title}</Text>
+          {sub ? <Text style={[s.dim, live && { color: C.blue }]}>{sub}</Text> : null}
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+function DayList({ db, day, now, ...rest }) {
+  const list = db.items.filter((x) => onDay(x, day)).sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.at - b.at);
+  if (!list.length) return <Text style={s.empty}>Nothing planned. Tap + to add something.</Text>;
+  const line = sameDay(day, now) ? list.findIndex((x) => !x.allDay && x.at > now) : -1;
+  return list.map((x, i) => (
+    <View key={x.id}>
+      {i === line ? <View style={s.now}><Text style={s.nowT}>{hm(now)}</Text><View style={s.nowDot} /><View style={s.nowLine} /></View> : null}
+      <ItemCard x={x} now={now} {...rest} />
+    </View>
+  ));
+}
+
+// ---------- screens ----------
+function Home({ db, now, day, setDay, go, ...rest }) {
+  const week = monday(day), today = db.items.filter((x) => onDay(x, now));
+  const open = today.filter((x) => !x.done && (x.type === 'reminder' || x.end > now));
+  const missed = db.items.filter((x) => x.type === 'reminder' && !x.done && x.at < now);
+  const older = missed.filter((x) => !sameDay(x.at, now)).sort((a, b) => a.at - b.at);
+  const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
+  const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
+  const mood = missed.length ? 'worried' : done && !open.length ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
+  const hello = hr < 5 ? 'Still up?' : hr < 12 ? 'Morning!' : hr < 18 ? 'Hey!' : 'Evening!';
+  const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.') +
+    (next ? ' Up next: ' + next.title + ' at ' + hm(next.at) + '.' : '') +
+    (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
+  return (
+    <>
+      <Head title="My day">
+        <Pressable accessibilityRole="button" onPress={() => go('focus')} style={s.pillBtn}><Ionicons name="radio-button-on" size={17} color={C.blue} /><Text style={s.pillBtnT}>Focus</Text></Pressable>
+      </Head>
+      <View style={s.weekHead}>
+        <Text style={s.month}>{MONTHS[new Date(day).getMonth()].toUpperCase()} {new Date(day).getFullYear()}</Text>
+        <Text style={s.lv}>Lv {Math.floor(db.xp / PER_LEVEL) + 1}</Text>
+        <View style={{ flex: 1 }} />
+        {sameDay(day, now) ? null : <Pressable accessibilityRole="button" onPress={() => setDay(dayStart(now).getTime())} hitSlop={8}><Text style={s.link}>Today</Text></Pressable>}
+        <IconBtn name="chevron-back" label="Previous week" onPress={() => setDay(addDays(day, -7).getTime())} />
+        <IconBtn name="chevron-forward" label="Next week" onPress={() => setDay(addDays(day, 7).getTime())} />
+      </View>
+      <View style={s.week}>{[0, 1, 2, 3, 4, 5, 6].map((i) => {
+        const d = addDays(week, i), on = sameDay(d, day), has = db.items.some((x) => !x.done && onDay(x, d));
+        const color = on ? '#fff' : i > 4 ? C.violet : C.text;
+        return (
+          <Pressable key={i} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={dayLabel(d)} onPress={() => { buzz(); setDay(d.getTime()); }}
+            style={[s.wd, on && { backgroundColor: C.blue }, !on && sameDay(d, now) && { borderColor: C.blue }, !on && d < dayStart(now) && { opacity: 0.45 }]}>
+            <Text style={[s.wdT, { color: on ? '#fff' : i > 4 ? C.violet : C.dim }]}>{DAY_NAMES[d.getDay()]}</Text>
+            <Text style={[s.wdN, { color }]}>{d.getDate()}</Text>
+            <View style={[s.dot, { backgroundColor: has ? C.orange : 'transparent' }]} />
+          </Pressable>
+        );
+      })}</View>
+      {sameDay(day, now) ? (
+        <View style={s.buddy}><Panda mood={mood} /><View style={[s.card, s.bubble]}><Text style={s.body}>{say}</Text></View></View>
+      ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
+      {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
+      <DayList db={db} day={day} now={now} {...rest} />
+    </>
+  );
+}
+function Calendar({ db, now, day, setDay, ...rest }) {
+  const d = new Date(day), first = new Date(d.getFullYear(), d.getMonth(), 1), from = monday(first);
+  const last = new Date(d.getFullYear(), d.getMonth() + 1, 0), weeks = Math.round((monday(last) - from) / (7 * 24 * 60 * MIN)) + 1;
+  const move = (n) => { const max = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); setDay(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), max)).getTime()); };
+  return (
+    <>
+      <Head title={MONTHS[d.getMonth()] + ' ' + d.getFullYear()}>
+        <IconBtn name="chevron-back" label="Previous month" onPress={() => move(-1)} />
+        <IconBtn name="chevron-forward" label="Next month" onPress={() => move(1)} />
+      </Head>
+      <View style={[s.card, { padding: 10, marginBottom: 14 }]}>
+        <View style={{ flexDirection: 'row' }}>{[1, 2, 3, 4, 5, 6, 0].map((i) => <Text key={i} style={s.mw}>{DAY_NAMES[i]}</Text>)}</View>
+        {Array.from({ length: weeks }, (_, w) => (
+          <View key={w} style={{ flexDirection: 'row' }}>{[0, 1, 2, 3, 4, 5, 6].map((i) => {
+            const x = addDays(from, w * 7 + i), on = sameDay(x, day), list = db.items.filter((y) => onDay(y, x)).slice(0, 3);
+            return (
+              <Pressable key={i} accessibilityRole="button" accessibilityLabel={x.getDate() + ' ' + MONTHS[x.getMonth()]} accessibilityState={{ selected: on }}
+                onPress={() => { buzz(); setDay(x.getTime()); }} style={[s.md, x.getMonth() !== d.getMonth() && { opacity: 0.35 }]}>
+                <View style={[s.mdN, on && { backgroundColor: C.blue }]}><Text style={[s.mdT, !on && sameDay(x, now) && { color: C.blue, fontWeight: '700' }]}>{x.getDate()}</Text></View>
+                <View style={s.dots}>{list.map((y) => <View key={y.id} style={[s.dot, { marginTop: 0, backgroundColor: y.type === 'event' ? C.blue : C.orange }]} />)}</View>
+              </Pressable>
+            );
+          })}</View>
+        ))}
+      </View>
+      <Text style={s.h2}>{dayLabel(day)}</Text>
+      <DayList db={db} day={day} now={now} {...rest} />
+    </>
+  );
+}
+function Notes({ db, open }) {
+  const [q, setQ] = useState('');
+  const list = db.notes.filter((n) => n.text.toLowerCase().includes(q.trim().toLowerCase())).sort((a, b) => b.at - a.at);
+  return (
+    <>
+      <Head title="Notes" />
+      <TextInput style={[s.input, { fontSize: 16 }]} value={q} onChangeText={setQ} placeholder="Search notes" placeholderTextColor={C.dim} clearButtonMode="while-editing" />
+      {list.map((n) => {
+        const [top, ...more] = n.text.split('\n');
+        return (
+          <Pressable key={n.id} accessibilityRole="button" onPress={() => open(n)} style={[s.card, s.note]}>
+            <Text style={s.itemT}>{top}</Text>
+            {more.join('\n').trim() ? <Text style={s.body} numberOfLines={5}>{more.join('\n').trim()}</Text> : null}
+            <Text style={[s.dim, { marginTop: 4 }]}>{dayLabel(n.at)} {hm(n.at)}</Text>
+          </Pressable>
+        );
+      })}
+      {!list.length ? <Text style={s.empty}>{q ? 'No notes match that.' : 'No notes yet. Tap + to write one.'}</Text> : null}
+    </>
+  );
+}
+function Focus({ db, now, start, change, end }) {
+  const [own, setOwn] = useState('');
+  const [step, setStep] = useState('');
+  const f = db.focus, into = db.xp % PER_LEVEL;
+  const top = (
+    <>
+      <Head title="Focus" />
+      <View style={s.lvRow}><Text style={s.itemT}>Level {Math.floor(db.xp / PER_LEVEL) + 1}</Text><Text style={s.dim}>{db.xp} XP</Text><View style={{ flex: 1 }} /><Text style={s.dim}>{PER_LEVEL - into} to next level</Text></View>
+      <View style={s.track}><View style={[s.fill, { width: (into / PER_LEVEL) * 100 + '%' }]} /></View>
+    </>
+  );
+  if (!f) {
+    const list = db.items.filter((x) => !x.done && (x.type === 'reminder' ? x.at < addDays(now, 1).getTime() : onDay(x, now) && x.end > now)).sort((a, b) => a.at - b.at);
+    const log = db.log.day === new Date(now).toDateString() ? db.log : null;
+    const go = () => { if (own.trim()) { start({ title: own.trim() }); setOwn(''); } };
+    return (
+      <>
+        {top}
+        <Text style={[s.dim, { marginBottom: 12 }]}>Pick one thing. Everything else can wait.</Text>
+        {log && log.min ? <Text style={[s.body, { marginBottom: 12 }]}>Focused today: {log.min} min</Text> : null}
+        {list.map((x, i) => (
+          <Pressable key={x.id} accessibilityRole="button" onPress={() => start({ title: x.title, item: x.id })} style={[s.card, s.note, i === 0 && { backgroundColor: C.blue }]}>
+            {i === 0 ? <Text style={[s.dim, { color: '#ffffffd0' }]}>Start with this</Text> : null}
+            <Text style={i === 0 ? s.big : s.itemT}>{x.title}</Text>
+            <Text style={[s.dim, i === 0 && { color: '#ffffffd0' }]}>{x.type === 'event' ? 'Event' : x.at < now ? 'Missed' : 'Reminder'} · {x.allDay ? 'all day' : hm(x.at)}</Text>
+          </Pressable>
+        ))}
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+          <TextInput style={[s.input, { flex: 1, fontSize: 16, marginBottom: 0 }]} value={own} onChangeText={setOwn} placeholder="Something else" placeholderTextColor={C.dim} returnKeyType="go" onSubmitEditing={go} maxLength={120} />
+          <Btn label="Start" kind="blue" onPress={go} disabled={!own.trim()} />
+        </View>
+      </>
+    );
+  }
+  const el = elapsed(f, now), left = f.limit ? f.limit - el : null, over = left !== null && left <= 0;
+  const frac = left !== null ? Math.max(0, left) / f.limit : (el % (60 * MIN)) / (60 * MIN), R = 70, len = 2 * Math.PI * R;
+  const idx = f.steps.findIndex((x) => !x.done), cur = f.steps[idx];
+  const addStep = () => { if (step.trim()) { change({ steps: [...f.steps, { t: step.trim() }] }); setStep(''); } };
+  const stuck = () => {
+    if (!cur) return change({ steps: [...f.steps, ...stepsFor(f.title).filter((t) => !f.steps.some((x) => x.t === t)).concat(f.steps.length ? ['Spend 5 more minutes on it'] : []).map((t) => ({ t }))] });
+    const tiny = /^Do just 2 minutes|^Take 3 slow|^Stand up/.test(cur.t);
+    const extra = tiny ? [{ t: 'Stand up, drink some water, sit back down' }] : [{ t: 'Take 3 slow breaths' }, { t: 'Do just 2 minutes of: ' + cur.t }];
+    change({ steps: [...f.steps.slice(0, idx), ...extra, ...f.steps.slice(idx)] });
+  };
+  return (
+    <>
+      {top}
+      <Text style={s.month}>FOCUSING ON</Text>
+      <Text style={s.big}>{f.title}</Text>
+      <View style={s.ring}>
+        <Svg width={170} height={170} viewBox="0 0 160 160" style={{ transform: [{ rotate: '-90deg' }] }}>
+          <Circle cx="80" cy="80" r={R} stroke={C.raise} strokeWidth="11" fill="none" />
+          <Circle cx="80" cy="80" r={R} stroke={over ? C.red : C.orange} strokeWidth="11" fill="none" strokeDasharray={[len, len]} strokeDashoffset={len * (1 - frac)} />
+        </Svg>
+        <View style={s.ringIn}><Text style={s.clock}>{left === null ? clock(el) : over ? '+' + clock(-left) : clock(left)}</Text><Text style={s.dim}>{f.pausedAt ? 'Paused' : left === null ? 'focused' : over ? 'over time' : 'left'}</Text></View>
+      </View>
+      <View style={[s.wrap, { justifyContent: 'center' }]}>{[10, 25, 45, 0].map((m) => <Chip key={m} label={m ? m + ' min' : 'No limit'} color={C.orange} on={f.pick === m} onPress={() => change({ pick: m, limit: m ? el + m * MIN : 0 })} />)}</View>
+      <View style={s.acts}>
+        <Btn flex label={f.pausedAt ? 'Resume' : 'Pause'} onPress={() => change(f.pausedAt ? { pausedMs: f.pausedMs + Date.now() - f.pausedAt, pausedAt: 0 } : { pausedAt: Date.now() })} />
+        <Btn flex label="Finish" kind="blue" onPress={() => end(true)} />
+        <Btn flex label="Switch" onPress={() => end(false)} />
+      </View>
+      <View style={[s.card, { padding: 16, marginBottom: 16 }]}>
+        <Text style={s.month}>{cur ? 'NEXT SMALL STEP' + (f.steps.length > 1 ? ' · ' + (idx + 1) + ' OF ' + f.steps.length : '') : f.steps.length ? 'ALL STEPS DONE' : 'NEXT SMALL STEP'}</Text>
+        <Text style={[s.itemT, { fontSize: 18, marginVertical: 8 }]}>{cur ? cur.t : f.steps.length ? 'Nice. Finish up, or add one more step.' : 'What is the very first thing you need to do?'}</Text>
+        <View style={s.wrap}>
+          {cur ? <Btn label="Step done" kind="blue" onPress={() => { buzz(); change({ steps: f.steps.map((x, i) => (i === idx ? { ...x, done: true } : x)) }); }} /> : null}
+          <Btn label={cur ? 'Stuck?' : 'Break it down'} onPress={stuck} />
+        </View>
+        <TextInput style={[s.input, { fontSize: 16, marginBottom: 0 }]} value={step} onChangeText={setStep} placeholder="Add your own step" placeholderTextColor={C.dim} returnKeyType="done" onSubmitEditing={addStep} maxLength={100} />
+      </View>
+      <View style={s.buddy}><Panda mood={f.pausedAt ? 'sleepy' : 'happy'} /><View style={[s.card, s.bubble]}><Text style={s.body}>{PEP[Math.floor(el / (2 * MIN)) % PEP.length]}</Text></View></View>
+    </>
+  );
+}
+
+// ---------- the app ----------
+const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 } };
+const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
+function Main() {
+  const inset = useSafeAreaInsets();
+  const [db, setDb] = useState(null);
+  const [now, setNow] = useState(Date.now());
+  const [tab, setTab] = useState('home');
+  const [day, setDay] = useState(dayStart(Date.now()).getTime());
+  const [sheet, setSheet] = useState(null);
+  const [menu, setMenu] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [broken, setBroken] = useState(false);
+  const saving = useRef(Promise.resolve());
+  const focusOn = !!(db && db.focus);
+
+  function load() {
+    setBroken(false);
+    AsyncStorage.getItem(KEY).then((t) => setDb({ ...EMPTY, ...(t ? JSON.parse(t) : {}) })).catch(() => setBroken(true));
+  }
+  useEffect(load, []);
+  useEffect(() => {
+    if (!db) return undefined;
+    const text = JSON.stringify(db);
+    saving.current = saving.current.then(() => AsyncStorage.setItem(KEY, text)).catch(() => setToast({ text: 'Could not save on this phone' }));
+    const t = setTimeout(() => syncAlarms(db), 400);
+    return () => clearTimeout(t);
+  }, [db]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), focusOn && tab === 'focus' ? 1000 : 15000);
+    const a = AppState.addEventListener('change', (st) => { if (st === 'active') setNow(Date.now()); });
+    return () => { clearInterval(t); a.remove(); };
+  }, [focusOn, tab]);
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  if (broken) return <View style={s.center}><Text style={s.body}>Your saved data could not be opened. Nothing was changed.</Text><Btn label="Try again" kind="blue" onPress={load} /></View>;
+  if (!db) return <View style={s.center}><ActivityIndicator color={C.blue} /></View>;
+
+  const go = (t) => { buzz(); setNow(Date.now()); setMenu(false); setTab(t); };
+  const put = (list, x) => (list.some((y) => y.id === x.id) ? list.map((y) => (y.id === x.id ? x : y)) : [...list, x]);
+  function add(type) {
+    setMenu(false);
+    if (type === 'note') return setSheet({ note: {} });
+    const hour = quickTimes()[0][1], h = new Date(hour);
+    const other = !sameDay(day, Date.now()) && day > Date.now() && tab !== 'focus';
+    return setSheet({ item: { type, at: other ? new Date(day).setHours(h.getHours(), h.getMinutes()) : hour } });
+  }
+  async function saveItem(x) {
+    setSheet(null);
+    const item = x.id ? x : { ...x, id: newId() };
+    setDb((d) => ({ ...d, items: put(d.items, item) }));
+    setDay(dayStart(item.at).getTime());
+    if (tab !== 'calendar') setTab('home');
+    if (item.allDay) return;
+    const ok = await askToNotify().catch(() => false);
+    if (ok) setDb((d) => ({ ...d }));
+    else setToast({ text: 'Saved, but notifications are off, so it will not ring. Turn them on in Settings.' });
+  }
+  function toggle(x) {
+    const done = !x.done, pts = XP[x.type];
+    if (done) cheer(); else buzz();
+    setNow(Date.now());
+    setDb((d) => {
+      const cur = d.items.find((y) => y.id === x.id);
+      if (!cur || !!cur.done === done) return d;
+      return { ...d, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: put(d.items, { ...cur, done }) };
+    });
+    setToast(done ? { text: 'Done, +' + pts + ' XP', undo: () => toggle({ ...x, done: true }) } : null);
+  }
+  function remove(kind, x) {
+    setSheet(null);
+    setDb((d) => ({ ...d, [kind]: d[kind].filter((y) => y.id !== x.id) }));
+    const old = db[kind].find((y) => y.id === x.id) || x;
+    setToast({ text: 'Deleted', undo: () => setDb((d) => ({ ...d, [kind]: put(d[kind], old) })) });
+  }
+  function startFocus(f) {
+    const t = Date.now();
+    setNow(t);
+    setDb((d) => ({ ...d, focus: { ...f, startedAt: t, pausedAt: 0, pausedMs: 0, pick: 25, limit: 25 * MIN, steps: [] } }));
+    askToNotify().then((ok) => { if (ok) setDb((d) => ({ ...d })); }).catch(() => {});
+  }
+  function changeFocus(p) { setNow(Date.now()); setDb((d) => (d.focus ? { ...d, focus: { ...d.focus, ...p } } : d)); }
+  function endFocus(done) {
+    const f = db.focus;
+    if (!f) return;
+    const t = Date.now(), min = Math.round(elapsed(f, t) / MIN), item = done && db.items.find((x) => x.id === f.item && !x.done);
+    const pts = (min >= 1 ? Math.min(20, 5 + Math.floor(min / 5)) : 0) + (item ? XP[item.type] : 0);
+    const today = new Date(t).toDateString();
+    if (done) cheer(); else buzz();
+    setNow(t);
+    setDb((d) => ({
+      ...d, focus: null, xp: d.xp + pts, log: { day: today, min: (d.log.day === today ? d.log.min : 0) + min },
+      items: item ? d.items.map((x) => (x.id === item.id ? { ...x, done: true } : x)) : d.items,
+    }));
+    setToast({ text: done ? 'Nice work' + (pts ? ', +' + pts + ' XP' : '') : 'Stopped. Pick what is next.' });
+  }
+
+  const list = { onToggle: toggle, onOpen: (x) => setSheet({ item: x }) };
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <StatusBar barStyle="light-content" />
+      <LinearGradient colors={['#07123d', '#05060c', '#05060c', '#1d0b33']} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <ScrollView key={tab} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={{ paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
+        {tab === 'home' ? <Home db={db} now={now} day={day} setDay={setDay} go={go} {...list} /> : null}
+        {tab === 'calendar' ? <Calendar db={db} now={now} day={day} setDay={setDay} {...list} /> : null}
+        {tab === 'focus' ? <Focus db={db} now={now} start={startFocus} change={changeFocus} end={endFocus} /> : null}
+        {tab === 'notes' ? <Notes db={db} open={(n) => setSheet({ note: n })} /> : null}
+      </ScrollView>
+      {menu ? <Pressable accessibilityLabel="Close menu" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0' }]} onPress={() => setMenu(false)} /> : null}
+      {menu ? (
+        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline']].map(([k, l, i]) => (
+          <Pressable key={k} accessibilityRole="button" onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Pressable>
+        ))}</View>
+      ) : null}
+      {toast ? (
+        <View style={[s.toast, { bottom: inset.bottom + 90 }]} accessibilityLiveRegion="polite">
+          <Text style={s.toastT}>{toast.text}</Text>
+          {toast.undo ? <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { const u = toast.undo; setToast(null); u(); }}><Text style={s.undo}>Undo</Text></Pressable> : null}
+        </View>
+      ) : null}
+      {tab === 'focus' && focusOn ? null : (
+        <Pressable accessibilityRole="button" accessibilityLabel="Add" onPress={() => { buzz(); if (tab === 'notes') add('note'); else setMenu(!menu); }} style={[s.fab, { bottom: inset.bottom + 88 }]}>
+          <Ionicons name={menu ? 'close' : 'add'} size={32} color="#fff" />
+        </Pressable>
+      )}
+      <View style={[s.tabs, { bottom: Math.max(inset.bottom, 10) }]}>{TABS.map(([k, l, i]) => (
+        <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: tab === k }} onPress={() => go(k)} style={[s.tab, tab === k && { backgroundColor: '#ffffff1a' }]}>
+          <Ionicons name={i} size={23} color={tab === k ? C.blue : C.text} /><Text style={[s.tabT, tab === k && { color: C.blue }]}>{l}</Text>
+        </Pressable>
+      ))}</View>
+      {sheet && sheet.item ? <ItemSheet item={sheet.item} onClose={() => setSheet(null)} onSave={saveItem} onDelete={(x) => remove('items', x)} /> : null}
+      {sheet && sheet.note ? <NoteSheet note={sheet.note} onClose={() => setSheet(null)} onDelete={(x) => remove('notes', x)}
+        onSave={(n) => { setSheet(null); const note = { ...n, id: n.id || newId(), at: Date.now() }; setDb((d) => ({ ...d, notes: put(d.notes, note) })); setTab('notes'); }} /> : null}
+    </View>
+  );
+}
+export default function App() { return <SafeAreaProvider><Main /></SafeAreaProvider>; }
+
+const s = StyleSheet.create({
+  center: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 30 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, marginBottom: 12 },
+  h1: { flex: 1, color: C.text, fontSize: 30, fontWeight: '700' },
+  h2: { color: C.text, fontSize: 18, fontWeight: '600', marginBottom: 10, marginTop: 4 },
+  big: { color: C.text, fontSize: 22, fontWeight: '700', marginVertical: 4 },
+  body: { color: C.text, fontSize: 16, lineHeight: 22 },
+  dim: { color: C.dim, fontSize: 14 },
+  empty: { color: C.dim, fontSize: 16, textAlign: 'center', paddingVertical: 30 },
+  link: { color: C.blue, fontSize: 17 },
+  card: { backgroundColor: C.card, borderRadius: 20, borderWidth: 1, borderColor: C.line },
+  icon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  pillBtn: { flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: C.card, borderRadius: 22, paddingHorizontal: 14, height: 44, borderWidth: 1, borderColor: C.line },
+  pillBtnT: { color: C.blue, fontSize: 15, fontWeight: '600' },
+  weekHead: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 },
+  month: { color: C.dim, fontSize: 14, fontWeight: '600', letterSpacing: 0.5 },
+  lv: { color: C.orange, fontSize: 13, fontWeight: '600', backgroundColor: C.card, borderRadius: 11, overflow: 'hidden', paddingHorizontal: 9, paddingVertical: 3 },
+  week: { flexDirection: 'row', gap: 5, marginBottom: 16 },
+  wd: { flex: 1, alignItems: 'center', backgroundColor: C.card, borderRadius: 15, paddingVertical: 8, borderWidth: 1, borderColor: C.line },
+  wdT: { fontSize: 13 }, wdN: { fontSize: 17, fontWeight: '600' },
+  dot: { width: 5, height: 5, borderRadius: 3, marginTop: 3 },
+  buddy: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
+  bubble: { flex: 1, paddingHorizontal: 15, paddingVertical: 12 },
+  line: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  time: { width: 50, color: C.dim, fontSize: 14, fontWeight: '600', paddingTop: 16 },
+  item: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 },
+  itemT: { color: C.text, fontSize: 17, fontWeight: '600' },
+  check: { width: 28, height: 28, borderRadius: 14, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  now: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
+  nowT: { width: 50, color: C.red, fontSize: 13, fontWeight: '700' },
+  nowDot: { width: 9, height: 9, borderRadius: 5, backgroundColor: C.red }, nowLine: { flex: 1, height: 2, backgroundColor: C.red },
+  mw: { flex: 1, textAlign: 'center', color: C.dim, fontSize: 12, marginBottom: 4 },
+  md: { flex: 1, alignItems: 'center', height: 48 }, mdN: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
+  mdT: { color: C.text, fontSize: 16 }, dots: { flexDirection: 'row', gap: 3, height: 5 },
+  note: { padding: 15, marginBottom: 10, gap: 3 },
+  input: { backgroundColor: C.raise, color: C.text, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 18, marginBottom: 12 },
+  hint: { color: C.dim, fontSize: 14, marginBottom: 12 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
+  chip: { backgroundColor: C.raise, borderRadius: 18, paddingHorizontal: 14, height: 36, justifyContent: 'center' }, chipT: { color: C.text, fontSize: 14, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 48, marginBottom: 10 }, rowT: { color: C.text, fontSize: 17 },
+  btn: { minHeight: 46, borderRadius: 23, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' }, btnSm: { minHeight: 36, paddingHorizontal: 14 },
+  btnT: { color: C.text, fontSize: 16, fontWeight: '600' },
+  sheet: { backgroundColor: '#1b1c22', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 18, paddingTop: 16, width: '100%', maxWidth: 640, alignSelf: 'center' },
+  sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }, sheetT: { color: C.text, fontSize: 17, fontWeight: '600' },
+  lvRow: { flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 6 },
+  track: { height: 6, borderRadius: 3, backgroundColor: '#ffffff20', overflow: 'hidden', marginBottom: 16 }, fill: { height: 6, borderRadius: 3, backgroundColor: C.blue },
+  ring: { alignItems: 'center', justifyContent: 'center', marginVertical: 14 }, ringIn: { position: 'absolute', alignItems: 'center' },
+  clock: { color: C.text, fontSize: 36, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  acts: { flexDirection: 'row', gap: 8, marginBottom: 16 },
+  menu: { position: 'absolute', right: 18, gap: 10, alignItems: 'flex-end' },
+  menuB: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, borderRadius: 24, paddingHorizontal: 18, backgroundColor: C.raise },
+  fab: { position: 'absolute', right: 18, width: 58, height: 58, borderRadius: 29, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
+  toast: { position: 'absolute', left: 18, right: 88, minHeight: 54, borderRadius: 18, backgroundColor: '#f2f2f7', paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  toastT: { flex: 1, color: '#111', fontSize: 15 }, undo: { color: '#0066d6', fontSize: 15, fontWeight: '700' },
+  tabs: { position: 'absolute', left: 12, right: 12, height: 66, borderRadius: 33, backgroundColor: '#1a1b21f5', borderWidth: 1, borderColor: C.line, flexDirection: 'row', padding: 5 },
+  tab: { flex: 1, borderRadius: 28, alignItems: 'center', justifyContent: 'center', gap: 2 }, tabT: { color: C.text, fontSize: 12 },
+});
