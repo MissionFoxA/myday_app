@@ -23,39 +23,27 @@ const LIGHT = {
 };
 // ---------- themes: only colours and the picture behind the app; shapes and fonts never change ----------
 // `blue` is the main colour, `orange` the second one, `gold` is for XP text. `art` is drawn on a 390 x 844 canvas.
-const glowAt = (id, x, y, r, color, a) => '<defs><radialGradient id="' + id + '" cx="' + x + '" cy="' + y + '" r="' + r + '" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="' + color + '" stop-opacity="' + a + '"/><stop offset="1" stop-color="' + color + '" stop-opacity="0"/></radialGradient></defs><rect width="390" height="844" fill="url(#' + id + ')"/>';
-const shape = (d, color, a) => '<path d="' + d + '" fill="' + color + '" fill-opacity="' + a + '"/>';
-const stars = (list) => list.map(([x, y, r, a]) => '<circle cx="' + x + '" cy="' + y + '" r="' + r + '" fill="#ffffff" fill-opacity="' + a + '"/>').join('');
+// A loose bamboo grove: far stalks are thin and pale, near ones thick and strong. Colours come as [stalk, joint] pairs, far to near.
+const leaf = (x, y, l, turn, c) => '<path transform="translate(' + x + ' ' + y + ') rotate(' + turn + ')" d="M0 0 C' + l * 0.3 + ' ' + -l * 0.17 + ' ' + l * 0.7 + ' ' + -l * 0.12 + ' ' + l + ' 0 C' + l * 0.7 + ' ' + l * 0.07 + ' ' + l * 0.3 + ' ' + l * 0.1 + ' 0 0Z" fill="' + c + '"/>';
+const spray = (x, y, c, left) => [[62, 12], [54, 38], [46, 68], [40, -14]].map(([l, t]) => leaf(x, y, l, left ? 180 - t : t, c)).join('');
+function stalk(x, w, [c, joint], top, gap = 92) {
+  let out = '';
+  for (let y = top; y < 860; y += gap) out += '<rect x="' + x + '" y="' + (y + 2) + '" width="' + w + '" height="' + (gap - 4) + '" rx="3" fill="' + c + '"/><rect x="' + (x - 1.5) + '" y="' + (y - 2) + '" width="' + (w + 3) + '" height="4" rx="2" fill="' + joint + '"/>';
+  return out;
+}
+const lean = (turn, x, inner) => '<g transform="rotate(' + turn + ' ' + x + ' 844)">' + inner + '</g>';
+const grove = (far, mid, near) => lean(-5, 60, stalk(96, 9, far, -80) + spray(105, 560, far[0])) + lean(7, 170, stalk(150, 8, far, -120) + spray(150, 130, far[0], true)) +
+  lean(4, 250, stalk(236, 13, mid, -70, 104) + spray(249, 246, mid[0]) + spray(236, 560, mid[0], true)) +
+  lean(11, 250, stalk(262, 20, near, -125, 118) + spray(262, 92, near[0], true) + spray(282, 300, near[0]) + spray(262, 655, near[0], true));
+// `moon` is the disc behind the Focus clock, `air` the buttons that sit straight on the bamboo, `fab` the big +, `rim` the pale edge of the panda's ears.
 const THEMES = {
-  aurora: {
-    name: 'Aurora', dark: true, bg: '#04100f', glow: ['#04100f', '#04100f', '#04100f', '#04100f'], card: '#0f1e1d', raise: '#1f3331', sheet: '#11211f', bar: '#0f1e1df5', on: '#5ff0c01f',
-    line: '#9dffe01a', track: '#9dffe026', text: '#f0fffa', dim: '#93aea8', blue: '#4fe3b3', orange: '#b79bff', red: '#ff7a70', green: '#4fe3b3', violet: '#b79bff', onBlue: '#04231a', onOrange: '#180a3a', gold: '#c6b0ff',
-    art: glowAt('a', 40, 30, 330, '#17c98f', 0.5) + glowAt('b', 390, 170, 300, '#7a4dff', 0.42) + glowAt('c', 330, 800, 330, '#0a9e94', 0.34) + shape('M0 210 C90 120 180 250 390 90 L390 150 C230 300 110 190 0 280 Z', '#5ff0c0', 0.07),
+  morning: {
+    name: 'Panda morning', dark: false, green: '#5f9d5b', bg: '#e8efe2', card: '#fbfdf8', sheet: '#fbfdf8', on: '#24335f1a', line: '#24335f24', track: '#24335f2e', text: '#16203f', dim: '#4b5670', blue: '#24335f', orange: '#f0a24a', fab: '#2b5f3f', air: '#ffffff', red: '#b23a1c', violet: '#8a4a12', onBlue: '#ffffff', onOrange: '#2a1200', gold: '#8a4a12', onMoon: '#16203f', moon: '#fdf8ec', moonDim: '#ddd6c4', glow: ['#e8efe2', '#e8efe2', '#e8efe2', '#e8efe2'], bar: '#fbfdf8', raise: '#e4e8f2', ring: '#b4532a',
+    art: grove(['#d7e4d0', '#c6d7be'], ['#bdd6b0', '#a5c396'], ['#9cc486', '#7fab6a']),
   },
-  mocha: {
-    name: 'Mocha', dark: true, bg: '#17100d', glow: ['#17100d', '#17100d', '#17100d', '#17100d'], card: '#261c17', raise: '#3b2d26', sheet: '#2a1f1a', bar: '#261c17f5', on: '#ffe6cc1c',
-    line: '#ffe6cc1a', track: '#ffe6cc26', text: '#fff6ec', dim: '#b9a498', blue: '#f0b37e', orange: '#e8785a', red: '#ff8b78', green: '#a3c585', violet: '#e6a4b4', onBlue: '#2e1705', onOrange: '#260a02', gold: '#f5c89a',
-    art: glowAt('a', 340, 0, 380, '#8a4a26', 0.6) + shape('M0 700 C110 620 230 760 390 640 L390 844 L0 844 Z', '#6b3d25', 0.35) + shape('M0 770 C140 700 250 820 390 730 L390 844 L0 844 Z', '#a7633a', 0.28),
-  },
-  ultraviolet: {
-    name: 'Ultraviolet', dark: true, bg: '#000000', glow: ['#000000', '#000000', '#000000', '#000000'], card: '#131017', raise: '#2a2333', sheet: '#17131d', bar: '#131017f5', on: '#c08bff24',
-    line: '#c9a6ff1f', track: '#c9a6ff2b', text: '#ffffff', dim: '#a59db3', blue: '#a970ff', orange: '#d4ff3a', red: '#ff5c7a', green: '#7be06a', violet: '#ff7ad9', onBlue: '#12002b', onOrange: '#1a2200', gold: '#d4ff3a',
-    art: glowAt('a', 195, 980, 520, '#7a22ff', 0.75) + glowAt('b', 195, 930, 260, '#ff3fb4', 0.4) + stars([[40, 70, 1.2, 0.7], [120, 32, 0.9, 0.5], [210, 90, 1.1, 0.5], [300, 48, 1.4, 0.7], [352, 130, 0.9, 0.5], [66, 205, 1, 0.4], [250, 240, 0.9, 0.4], [330, 330, 1.2, 0.4], [28, 420, 0.9, 0.4], [180, 470, 1, 0.35], [368, 520, 1, 0.4], [96, 560, 1.1, 0.35]]),
-  },
-  matcha: {
-    name: 'Matcha', dark: false, bg: '#f4f1e6', glow: ['#f4f1e6', '#f4f1e6', '#f4f1e6', '#f4f1e6'], card: '#fffdf6', raise: '#e6e7d3', sheet: '#fffdf6', bar: '#fffdf6f5', on: '#3f6b3a1f',
-    line: '#3f5a3424', track: '#3f5a342b', text: '#1d2618', dim: '#5b6552', blue: '#3f6f3c', orange: '#e2a13b', red: '#b8402a', green: '#5d9150', violet: '#9a4f35', onBlue: '#ffffff', onOrange: '#291800', gold: '#7d5200',
-    art: glowAt('a', 330, 60, 250, '#f7d98c', 0.75) + shape('M0 610 C90 540 210 640 390 540 L390 844 L0 844 Z', '#cfdcae', 0.75) + shape('M0 700 C130 630 260 740 390 650 L390 844 L0 844 Z', '#a9c288', 0.7),
-  },
-  sorbet: {
-    name: 'Sorbet', dark: false, bg: '#fff1ee', glow: ['#fff1ee', '#fff1ee', '#fff1ee', '#fff1ee'], card: '#ffffff', raise: '#f6d3de', sheet: '#fffafa', bar: '#fffffff5', on: '#d62d6f1f',
-    line: '#a02c5a1f', track: '#a02c5a26', text: '#2b1220', dim: '#6b4d61', blue: '#c9246a', orange: '#ff9a62', red: '#c22a1c', green: '#2c8f63', violet: '#7a3fd0', onBlue: '#ffffff', onOrange: '#2e0f00', gold: '#a34a10',
-    art: glowAt('a', 20, 40, 330, '#ffb199', 0.85) + glowAt('b', 400, 200, 330, '#ff9ecb', 0.7) + glowAt('c', 30, 640, 330, '#cdb4ff', 0.75) + glowAt('d', 390, 830, 280, '#ffd3a1', 0.85),
-  },
-  butter: {
-    name: 'Butter', dark: false, bg: '#fff4cf', glow: ['#fff4cf', '#fff4cf', '#fff4cf', '#fff4cf'], card: '#fffdf4', raise: '#f7e8b5', sheet: '#fffdf4', bar: '#fffdf4f5', on: '#1f3fd61c',
-    line: '#1b2a7a24', track: '#1b2a7a2b', text: '#131a3d', dim: '#575b75', blue: '#1f3fd6', orange: '#ff7a4d', red: '#c42b16', green: '#23875a', violet: '#a02fae', onBlue: '#ffffff', onOrange: '#2b0b00', gold: '#a43c10',
-    art: '<circle cx="345" cy="70" r="150" fill="#ffd84f" fill-opacity=".75"/><circle cx="345" cy="70" r="105" fill="#ffc72e" fill-opacity=".6"/>' + shape('M-60 844 A190 190 0 0 1 320 844 Z', '#bcd0ff', 0.75) + shape('M190 844 A140 140 0 0 1 470 844 Z', '#ffb59b', 0.6),
+  night: {
+    name: 'Panda night', dark: true, green: '#8fae7a', bg: '#1c2850', card: '#222f5a', on: '#f2dcae22', line: '#f2dcae1c', track: '#f2dcae30', text: '#fbf5e6', dim: '#bcc5e0', blue: '#f2dcae', orange: '#f0a35c', red: '#ff9f85', violet: '#a9cf9a', onBlue: '#16203f', onOrange: '#2a1200', gold: '#f2dcae', glow: ['#1c2850', '#1c2850', '#1c2850', '#1c2850'], bar: '#222f5a', sheet: '#222f5a', raise: '#35457a', moon: '#f2dcae', moonDim: '#cdb782', onMoon: '#16203f', ring: '#b4532a', rim: '#f2dcae',
+    art: grove(['#22345f', '#1a284c'], ['#28495f', '#1e384b'], ['#315f58', '#234841']),
   },
 };
 const Backdrop = React.memo(function Backdrop({ look }) {
@@ -673,7 +661,7 @@ function Panda({ mood, size = 56 }) {
     return () => t.stop();
   }, []);
   const move = [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -3] }) }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-3deg'] }) }];
-  return <Pop on={mood}><Animated.View style={{ transform: move }}><SvgXml xml={panda(mood).replace(/ aria-hidden="true"/, '')} width={size} height={size} /></Animated.View></Pop>;
+  return <Pop on={mood}><Animated.View style={{ transform: move }}><SvgXml xml={panda(mood).replace(/ aria-hidden="true"/, '').replace('>', C.rim ? '><g fill="' + C.rim + '"><circle cx="22" cy="24" r="13.5"/><circle cx="78" cy="24" r="13.5"/></g>' : '>')} width={size} height={size} /></Animated.View></Pop>;
 }
 
 // ---------- movement ----------
@@ -803,17 +791,17 @@ function clock(ms) {
 }
 
 // ---------- small building blocks ----------
-function Btn({ label, onPress, kind = 'grey', flex, disabled }) {
+function Btn({ label, air, onPress, kind = 'grey', flex, disabled }) {
   const bg = kind === 'blue' ? C.blue : kind === 'red' ? C.red + '22' : C.raise;
   return (
-    <Press disabled={disabled} onPress={onPress} box={flex && { flex: 1 }} style={[s.btn, { backgroundColor: bg, opacity: disabled ? 0.4 : 1 }]}>
+    <Press disabled={disabled} onPress={onPress} box={flex && { flex: 1 }} style={[s.btn, { backgroundColor: bg, opacity: disabled ? 0.4 : 1 }, air && s.air]}>
       <Text numberOfLines={1} style={[s.btnT, { color: kind === 'blue' ? C.onBlue : kind === 'red' ? C.red : C.text }]}>{label}</Text>
     </Press>
   );
 }
-function Chip({ label, on, onPress, color = C.blue }) {
+function Chip({ label, on, air, onPress, color = C.blue }) {
   return (
-    <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, on && { backgroundColor: color }]}>
+    <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, air && s.air, on && { backgroundColor: color }]}>
       <Text style={[s.chipT, on && { color: color === C.orange ? C.onOrange : C.onBlue }]}>{label}</Text>
     </Press>
   );
@@ -929,7 +917,7 @@ function ItemSheet({ item, onClose, onSave, onDelete }) {
       {found ? <Text style={s.hint}>{found.at ? 'Time found: ' + dayLabel(found.at) + ' ' + hm(found.at) + '. ' : ''}Saved as “{found.title}”.</Text> : null}
       {!event ? <View style={s.wrap}>{quickTimes().map(([l, t]) => <Chip key={l} label={l} on={when === t} onPress={() => pick(t)} />)}</View> : null}
       {event ? (
-        <View style={s.row}><Text style={s.rowT}>All day</Text><Switch accessibilityLabel="All day" value={allDay} onValueChange={setAllDay} trackColor={{ true: C.blue }} /></View>
+        <View style={s.row}><Text style={s.rowT}>All day</Text><Switch accessibilityLabel="All day" value={allDay} onValueChange={setAllDay} trackColor={{ true: C.green, false: C.track }} /></View>
       ) : null}
       <View style={s.row}>
         <Text style={s.rowT}>When</Text>
@@ -1016,7 +1004,7 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
   const daily = (k, label) => (
     <Row label={label}>
       {set[k] ? <When label={label + ' time'} mode="time" value={new Date().setHours(Math.floor(set[k + 'At'] / 60), set[k + 'At'] % 60, 0, 0)} onPick={(t) => { const d = new Date(t); onChange({ [k + 'At']: d.getHours() * 60 + d.getMinutes() }); }} /> : null}
-      <Switch accessibilityLabel={label} value={set[k]} trackColor={{ true: C.blue }} onValueChange={(on) => { onChange({ [k]: on }); if (on) allow().then((ok) => { if (ok) onChange({}); }).catch(() => {}); }} style={{ marginLeft: 10 }} />
+      <Switch accessibilityLabel={label} value={set[k]} trackColor={{ true: C.green, false: C.track }} onValueChange={(on) => { onChange({ [k]: on }); if (on) allow().then((ok) => { if (ok) onChange({}); }).catch(() => {}); }} style={{ marginLeft: 10 }} />
     </Row>
   );
   return (
@@ -1024,16 +1012,16 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       <Text style={s.sec}>Your name</Text>
       <TextInput style={[s.input, { fontSize: 17 }]} value={set.name} onChangeText={(name) => onChange({ name })} placeholder="For the greeting" placeholderTextColor={C.dim} keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={30} autoCorrect={false} />
       <Text style={s.sec}>Look</Text>
-      <View style={s.wrap}>{[['auto', 'Auto'], ['dark', 'Dark'], ['light', 'Light']].map(([k, l]) => <Chip key={k} label={l} on={set.look === k} onPress={() => onChange({ look: k })} />)}</View>
       <View style={s.themes}>{Object.keys(THEMES).map((k) => {
-        const t = THEMES[k], on = set.look === k;
+        const t = THEMES[k], on = set.theme === k;
         return (
-          <Press key={k} accessibilityLabel={t.name + ' theme'} accessibilityState={{ selected: on }} box={{ width: '31.5%' }} onPress={() => { buzz(); onChange({ look: k }); }} style={[s.theme, { backgroundColor: t.bg }, on && { borderColor: C.blue }]}>
-            <View style={{ flexDirection: 'row', gap: 5 }}>{[t.blue, t.orange, t.card].map((c) => <View key={c} style={[s.swatch, { backgroundColor: c, borderColor: t.line }]} />)}</View>
+          <Press key={k} accessibilityLabel={t.name + ' theme'} accessibilityState={{ selected: on }} box={{ width: '48.5%' }} onPress={() => { buzz(); onChange({ theme: k }); }} style={[s.theme, { backgroundColor: t.bg }, on && { borderColor: C.blue }]}>
+            <View style={{ flexDirection: 'row', gap: 5 }}>{[t.blue, t.orange, t.fab || t.card].map((c) => <View key={c} style={[s.swatch, { backgroundColor: c, borderColor: t.line }]} />)}</View>
             <Text numberOfLines={1} style={{ color: t.text, fontSize: 14, fontWeight: '600' }}>{t.name}</Text>
           </Press>
         );
       })}</View>
+      <View style={s.wrap}>{[['panda', 'Day and night'], ['dark', 'Plain dark'], ['light', 'Plain light']].map(([k, l]) => <Chip key={k} label={l} on={set.theme === k} onPress={() => onChange({ theme: k })} />)}</View>
       <Text style={s.sec}>Notify me before events</Text>
       <View style={s.wrap}>{LEADS.map(([m, l]) => <Chip key={m} label={l} on={set.lead === m} onPress={() => onChange({ lead: m })} />)}</View>
       <Text style={s.sec}>Notifications</Text>
@@ -1043,7 +1031,7 @@ function OptionsSheet({ set, onChange, onClose, onErase }) {
       <Btn label="Send a test" onPress={test} />
       {msg ? <Text style={[s.hint, { marginTop: 10, marginBottom: 0 }]}>{msg}</Text> : null}
       <Text style={s.sec}>Touch</Text>
-      <Row label="Vibrate on taps"><Switch accessibilityLabel="Vibrate on taps" value={set.haptics} trackColor={{ true: C.blue }} onValueChange={(haptics) => onChange({ haptics })} /></Row>
+      <Row label="Vibrate on taps"><Switch accessibilityLabel="Vibrate on taps" value={set.haptics} trackColor={{ true: C.green, false: C.track }} onValueChange={(haptics) => onChange({ haptics })} /></Row>
       <Text style={s.sec}>Your data</Text>
       <Text style={s.hint}>Everything is stored only on this device.</Text>
       <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
@@ -1179,7 +1167,7 @@ function Notes({ db, open }) {
   return (
     <>
       <Head title="Notes" />
-      <TextInput style={[s.input, { fontSize: 16 }]} value={q} onChangeText={setQ} placeholder="Search notes" placeholderTextColor={C.dim} clearButtonMode="while-editing" />
+      <TextInput style={[s.input, s.air, { fontSize: 16 }]} value={q} onChangeText={setQ} placeholder="Search notes" placeholderTextColor={C.dim} clearButtonMode="while-editing" />
       {list.map((n, i) => {
         const [top, ...more] = n.text.split('\n');
         return (
@@ -1223,7 +1211,7 @@ function Focus({ db, now, start, change, end }) {
           </Press></Appear>
         ))}
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-          <TextInput style={[s.input, { flex: 1, fontSize: 16, marginBottom: 0 }]} value={own} onChangeText={setOwn} placeholder="Something else" placeholderTextColor={C.dim} returnKeyType="go" onSubmitEditing={go} maxLength={120} />
+          <TextInput style={[s.input, s.air, { flex: 1, fontSize: 16, marginBottom: 0 }]} value={own} onChangeText={setOwn} placeholder="Something else" placeholderTextColor={C.dim} returnKeyType="go" onSubmitEditing={go} maxLength={120} />
           <Btn label="Start" kind="blue" onPress={go} disabled={!own.trim()} />
         </View>
       </>
@@ -1246,16 +1234,16 @@ function Focus({ db, now, start, change, end }) {
       <Text style={s.big}>{f.title}</Text>
       <View style={s.ring}>
         <Svg width={170} height={170} viewBox="0 0 160 160" style={{ transform: [{ rotate: '-90deg' }] }}>
-          <Circle cx="80" cy="80" r={R} stroke={C.raise} strokeWidth="11" fill="none" />
-          <Circle cx="80" cy="80" r={R} stroke={over ? C.red : C.orange} strokeWidth="11" fill="none" strokeDasharray={[len, len]} strokeDashoffset={len * (1 - frac)} />
+          <Circle cx="80" cy="80" r={R} stroke={C.moonDim || C.raise} strokeWidth="11" fill={C.moon || 'none'} />
+          <Circle cx="80" cy="80" r={R} stroke={over ? C.red : C.ring || C.orange} strokeWidth="11" fill="none" strokeDasharray={[len, len]} strokeDashoffset={len * (1 - frac)} />
         </Svg>
-        <View style={s.ringIn}><Text style={s.clock}>{left === null ? clock(el) : over ? '+' + clock(-left) : clock(left)}</Text><Text style={s.dim}>{f.pausedAt ? 'Paused' : left === null ? 'focused' : over ? 'over time' : 'left'}</Text></View>
+        <View style={s.ringIn}><Text style={[s.clock, C.moon && { color: C.onMoon }]}>{left === null ? clock(el) : over ? '+' + clock(-left) : clock(left)}</Text><Text style={[s.dim, C.moon && { color: '#444a5c' }]}>{f.pausedAt ? 'Paused' : left === null ? 'focused' : over ? 'over time' : 'left'}</Text></View>
       </View>
-      <View style={[s.wrap, { justifyContent: 'center' }]}>{[10, 25, 45, 0].map((m) => <Chip key={m} label={m ? m + ' min' : 'No limit'} color={C.orange} on={f.pick === m} onPress={() => change({ pick: m, limit: m ? el + m * MIN : 0 })} />)}</View>
+      <View style={[s.wrap, { justifyContent: 'center' }]}>{[10, 25, 45, 0].map((m) => <Chip air key={m} label={m ? m + ' min' : 'No limit'} color={C.orange} on={f.pick === m} onPress={() => change({ pick: m, limit: m ? el + m * MIN : 0 })} />)}</View>
       <View style={s.acts}>
-        <Btn flex label={f.pausedAt ? 'Resume' : 'Pause'} onPress={() => change(f.pausedAt ? { pausedMs: f.pausedMs + Date.now() - f.pausedAt, pausedAt: 0 } : { pausedAt: Date.now() })} />
+        <Btn air flex label={f.pausedAt ? 'Resume' : 'Pause'} onPress={() => change(f.pausedAt ? { pausedMs: f.pausedMs + Date.now() - f.pausedAt, pausedAt: 0 } : { pausedAt: Date.now() })} />
         <Btn flex label="Finish" kind="blue" onPress={() => end(true)} />
-        <Btn flex label="Switch" onPress={() => end(false)} />
+        <Btn air flex label="Switch" onPress={() => end(false)} />
       </View>
       <View style={[s.card, { padding: 16, marginBottom: 16 }]}>
         <Text style={s.month}>{cur ? 'NEXT SMALL STEP' + (f.steps.length > 1 ? ' · ' + (idx + 1) + ' OF ' + f.steps.length : '') : f.steps.length ? 'ALL STEPS DONE' : 'NEXT SMALL STEP'}</Text>
@@ -1272,7 +1260,7 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const SET = { name: '', look: 'dark', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
+const SET = { name: '', theme: 'panda', lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
 const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -1291,8 +1279,9 @@ function Main() {
   const focusOn = !!(db && db.focus);
   const { width } = useWindowDimensions(), phone = useColorScheme();
   const pager = useRef(null), x = useRef(new Animated.Value(0)).current, target = useRef(null), turn = useRef(new Animated.Value(0)).current;
-  const look = db ? db.set.look : 'dark';
-  const colors = THEMES[look] || ((look === 'auto' ? phone !== 'light' : look === 'dark') ? DARK : LIGHT);
+  const look = db ? db.set.theme : 'panda';
+  const night = phone !== 'light', theme = look === 'panda' ? (night ? 'night' : 'morning') : look;
+  const colors = THEMES[theme] || ((look === 'dark') ? DARK : LIGHT);
   C = colors;
   s = useMemo(() => makeStyles(colors), [colors]);
   vibrate = !db || db.set.haptics;
@@ -1452,7 +1441,7 @@ function Main() {
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
       <LinearGradient colors={C.glow} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
-      <Backdrop look={look} />
+      <Backdrop look={theme} />
       <Animated.ScrollView ref={pager} testID="pager" horizontal pagingEnabled bounces={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} style={{ flex: 1 }}
         onScrollBeginDrag={() => { target.current = null; }} onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], { useNativeDriver: NATIVE, listener: onSlide })}>
         {TABS.map(([k]) => (
@@ -1556,6 +1545,7 @@ const makeStyles = (C) => StyleSheet.create({
   fly: { position: 'absolute', top: '42%', left: 0, right: 0, alignItems: 'center' }, flyT: { color: C.gold, fontSize: 30, fontWeight: '700' },
   fabBox: { position: 'absolute', right: 18 }, tabPill: { position: 'absolute', left: 5, top: 5, bottom: 5, borderRadius: 28, backgroundColor: C.on },
   input: { backgroundColor: C.raise, color: C.text, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 18, marginBottom: 12 },
+  air: C.air ? { backgroundColor: C.air, borderWidth: 1, borderColor: C.line } : {},
   hint: { color: C.dim, fontSize: 14, marginBottom: 12 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 },
   chip: { backgroundColor: C.raise, borderRadius: 18, paddingHorizontal: 14, height: 36, justifyContent: 'center' }, chipT: { color: C.text, fontSize: 14, fontWeight: '600' },
@@ -1571,7 +1561,7 @@ const makeStyles = (C) => StyleSheet.create({
   acts: { flexDirection: 'row', gap: 8, marginBottom: 16 },
   menu: { position: 'absolute', right: 18, gap: 10, alignItems: 'flex-end' },
   menuB: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, borderRadius: 24, paddingHorizontal: 18, backgroundColor: C.raise },
-  fab: { width: 58, height: 58, borderRadius: 29, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
+  fab: { width: 58, height: 58, borderRadius: 29, backgroundColor: C.fab || C.blue, alignItems: 'center', justifyContent: 'center' },
   toast: { position: 'absolute', left: 18, right: 88, minHeight: 54, borderRadius: 18, backgroundColor: C.dark ? '#f2f2f7' : '#1c1c22', paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
   toastT: { flex: 1, color: C.dark ? '#111111' : '#ffffff', fontSize: 15 }, undo: { color: C.dark ? '#111111' : '#ffffff', textDecorationLine: 'underline', fontSize: 15, fontWeight: '700' },
   tabs: { position: 'absolute', left: 12, right: 12, height: 66, borderRadius: 33, backgroundColor: C.bar, borderWidth: 1, borderColor: C.line, flexDirection: 'row', padding: 5 },
