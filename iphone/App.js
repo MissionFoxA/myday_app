@@ -6,7 +6,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { requireOptionalNativeModule } from 'expo';
 import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from 'expo-audio';
-import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 import * as Notifications from 'expo-notifications';
@@ -1782,25 +1781,31 @@ const keyOf = (x) => (x.cal ? x.id.slice(0, x.id.lastIndexOf(':')) : String(x.id
 const notesFor = (notes, x) => (notes || []).filter((n) => n.on && n.on.key === keyOf(x));
 
 // photos and recordings live as files next to the app's data; only the file's name is kept in the note, because the folder can move after an update
-const noteDir = () => new Directory(Paths.document, 'notes');
-const fileOf = (f) => (!f || /^[a-z]+:/i.test(f) ? f : new File(noteDir(), f).uri);
+// The iPhone's file part is used directly: expo-file-system itself cannot be loaded by Expo's Snack website.
+const files = () => requireOptionalNativeModule('FileSystem');
+const noteDir = () => files().documentDirectory.replace(/\/*$/, '/') + 'notes/';
+const fileOf = (f) => { if (!f || /^[a-z]+:/i.test(f)) return f; const fs = files(); return fs ? noteDir() + f : ''; };
 async function keepFile(uri, ext) {
   if (!NATIVE) {
     const blob = await (await fetch(uri)).blob();
     return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(blob); });
   }
-  const dir = noteDir(), name = newId() + '.' + ext;
+  const fs = files(), dir = new fs.FileSystemDirectory(noteDir()), name = newId() + '.' + ext;
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  await new File(uri).copy(new File(dir, name));
+  await new fs.FileSystemFile(uri).copy(new fs.FileSystemFile(noteDir() + name), {});
   return name;
 }
 /** Removes files no note uses any more. Only ones older than a day, so an undo or an open note never loses anything. */
 function sweepFiles(notes, all) {
-  if (!NATIVE) return;
+  const fs = NATIVE && files();
+  if (!fs) return;
   try {
-    const dir = noteDir(), used = new Set(notes.flatMap((n) => (n.blocks || []).map((b) => b.f).filter(Boolean)));
+    const dir = new fs.FileSystemDirectory(noteDir()), used = new Set(notes.flatMap((n) => (n.blocks || []).map((b) => b.f).filter(Boolean)));
     if (!dir.exists) return;
-    dir.list().forEach((f) => { const made = parseInt(String(f.name).slice(0, 8), 36); if (!used.has(f.name) && (all || (made > 0 && made < Date.now() - 24 * 60 * MIN))) f.delete(); });
+    dir.listAsRecords().forEach((r) => {
+      const name = r.uri.split('/').pop(), made = parseInt(name.slice(0, 8), 36);
+      if (!r.isDirectory && !used.has(name) && (all || (made > 0 && made < Date.now() - 24 * 60 * MIN))) new fs.FileSystemFile(r.uri).delete();
+    });
   } catch (e) { /* tidying up can wait */ }
 }
 const mmss = (ms) => { const n = Math.max(0, Math.round(ms / 1000)); return Math.floor(n / 60) + ':' + pad(n % 60); };
