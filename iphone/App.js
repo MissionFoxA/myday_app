@@ -171,6 +171,7 @@ function expand(items, from, to) {
   const out = [], a = dayStart(from).getTime(), b = new Date(to).getTime();
   const add = (x) => { if (x.at < b && Math.max(x.end || 0, x.at + 1) > a) out.push(x); };
   items.forEach((x) => {
+    if (x.quiet) return undefined; // the panda was asked to stop reminding
     if (!x.repeat) return add(x);
     const moved = x.moved || {}, skip = x.skip || {};
     for (let d = addDays(Math.max(a, x.at), -1); d.getTime() < b; d = addDays(d, 1)) {
@@ -969,10 +970,15 @@ function alarmsFor(db, now) {
   const wake = wakeRings(db, now), room = 60 - wake.length; // an iPhone keeps 64 at most, and waking up goes first
   const out = [];
   expand(db.items, now, addDays(now, 30)).forEach((x) => {
-    if (x.done || x.allDay || x.cal) return; // the iPhone rings for its own events
+    if (x.done) return;
+    const extra = (id, at, title, body) => { if (at > now) out.push({ id: x.id + id, at, title, body }); }, rules = db.learn.rules, needs = x.type === 'routine' ? '' : needsOf(rules, x), first1 = rulesFor(rules, x, 'step')[0];
+    if (needs) extra(':bring', new Date(addDays(x.at, -1)).setHours(19, 0, 0, 0), needs + ' ready?', x.title + ' tomorrow' + (x.allDay ? '.' : ' at ' + hm(x.at) + '.'));
+    if (!x.allDay) rulesFor(rules, x, 'early').slice(0, 1).forEach((q) => { if (x.cal || x.type !== 'event' || q.min !== db.set.lead) extra(':early', x.at - q.min * MIN, 'Get ready for ' + x.title, 'It starts at ' + hm(x.at) + '.' + (needs ? ' Bring: ' + needs + '.' : '')); });
+    if (x.allDay || x.cal) return; // the iPhone rings for its own events
     const at = x.type === 'event' ? x.at - db.set.lead * MIN : x.at, tied = notesFor(db.notes, x)[0];
-    if (at > now) out.push({ id: x.id, at, kind: x.type, title: x.title, body: (x.type === 'event' ? 'Starts at ' + hm(x.at) : x.type === 'routine' ? 'Next in your morning routine · ' + Math.round((x.end - x.at) / MIN) + ' min' : 'Reminder · ' + hm(x.at)) + (tied ? '\nYour note: ' + noteGist(tied) : '') });
+    if (at > now) out.push({ id: x.id, at, kind: x.type, title: x.title, body: (x.type === 'event' ? 'Starts at ' + hm(x.at) : x.type === 'routine' ? 'Next in your morning routine · ' + Math.round((x.end - x.at) / MIN) + ' min' : 'Reminder · ' + hm(x.at)) + (needs ? '\nBring: ' + needs : '') + (first1 ? '\nFirst step: ' + first1.text : '') + (tied ? '\nYour note: ' + noteGist(tied) : '') });
   });
+  out.push(...billRings(db, now));
   const f = db.focus;
   if (f && f.limit && !f.pausedAt) {
     const at = f.startedAt + f.pausedMs + f.limit;
@@ -992,13 +998,18 @@ function alarmsFor(db, now) {
     }
   });
   out.sort((a, b) => a.at - b.at);
-  if (!db.items.some((x) => x.repeat) && out.length <= room) return [...wake, ...out];
+  if (!db.items.some((x) => x.repeat && !x.quiet) && !db.bills.some((b) => b.repeat) && out.length <= room) return [...wake, ...out];
   // repeating items never end but the iPhone's list does, so the last one asks to open the app, which refills it
   const first = out.slice(0, room - 1), end = first[first.length - 1];
   return end ? [...wake, ...first, { id: 'refill', at: end.at + MIN, title: 'Open My day', body: 'So your next reminders can keep ringing.' }] : wake;
 }
 if (NATIVE) {
   Notifications.setNotificationCategoryAsync('reminder', [
+    { identifier: 'done', buttonTitle: 'Done', options: { opensAppToForeground: false } },
+    { identifier: 'later', buttonTitle: 'Not now', options: { opensAppToForeground: false } },
+    { identifier: 'early', buttonTitle: 'Already did it', options: { opensAppToForeground: false } },
+  ]).catch(() => {});
+  Notifications.setNotificationCategoryAsync('routine', [
     { identifier: 'done', buttonTitle: 'Done', options: { opensAppToForeground: false } },
     { identifier: 'snooze', buttonTitle: 'In 15 min', options: { opensAppToForeground: false } },
   ]).catch(() => {});
@@ -1016,7 +1027,7 @@ function syncAlarms(db) {
     for (const a of alarmsFor(db, Date.now())) {
       await Notifications.scheduleNotificationAsync({
         identifier: a.id,
-        content: { title: a.title, body: a.body, sound: true, data: { item: a.kind && a.kind !== 'wake' ? a.id : '', wake: a.kind === 'wake' }, ...(a.kind === 'wake' ? { categoryIdentifier: 'wake' } : a.kind && a.kind !== 'event' ? { categoryIdentifier: 'reminder' } : {}) },
+        content: { title: a.title, body: a.body, sound: true, data: { item: a.kind && a.kind !== 'wake' ? a.id : '', wake: a.kind === 'wake' }, ...(a.kind === 'wake' ? { categoryIdentifier: 'wake' } : a.kind && a.kind !== 'event' ? { categoryIdentifier: a.kind } : {}) },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(a.at) },
       });
     }
@@ -1055,10 +1066,10 @@ function Btn({ label, air, onPress, kind = 'grey', flex, disabled }) {
     </Press>
   );
 }
-function Chip({ label, on, air, onPress, color = C.blue }) {
+function Chip({ label, on, air, small, onPress, color = C.blue }) {
   return (
-    <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, air && s.air, on && { backgroundColor: color }]}>
-      <Text style={[s.chipT, on && { color: color === C.orange ? C.onOrange : C.onBlue }]}>{label}</Text>
+    <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, small && { paddingHorizontal: 7 }, air && s.air, on && { backgroundColor: color }]}>
+      <Text style={[s.chipT, small && { fontSize: 13 }, on && { color: color === C.orange ? C.onOrange : C.onBlue }]}>{label}</Text>
     </Press>
   );
 }
@@ -1143,7 +1154,7 @@ function quickTimes() {
   t.setHours(9);
   return [['In 1 hour', hour.getTime()]].concat(eve > n ? [['This evening', eve.getTime()]] : [], [['Tomorrow 9:00', t.getTime()]]);
 }
-function ItemSheet({ item, notes, onNote, onClose, onSave, onDelete }) {
+function ItemSheet({ item, notes, onNote, onAnswer, onRule, onClose, onSave, onDelete }) {
   const isNew = !item.id, event = item.type === 'event', series = !!item.key;
   const [often, setOften] = useState(isNew ? null : item.repeat || '');
   const [ask, setAsk] = useState(null); // a repeating item: only this day, or all of them?
@@ -1183,6 +1194,7 @@ function ItemSheet({ item, notes, onNote, onClose, onSave, onDelete }) {
   }
   return (
     <Sheet title={(isNew ? 'New ' : 'Edit ') + item.type} action={isNew ? 'Add' : 'Save'} onClose={onClose} onAction={save}>{(out) => <>
+      {!isNew && item.type === 'reminder' && !item.done && item.at < addDays(Date.now(), 1).getTime() ? <View style={s.wrap}>{ANSWERS.map(([k, l]) => <Chip key={k} label={l} onPress={() => out(() => onAnswer(item, k))} />)}</View> : null}
       <TextInput style={s.input} value={title} onChangeText={(t) => { setTitle(t); setError(''); }} autoFocus={isNew} placeholderTextColor={C.dim}
         placeholder={event ? 'Football practice Friday 16:00' : 'Call mum tomorrow at 17:00'} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} onSubmitEditing={() => { const then = save(); if (then) out(then); }} maxLength={200} />
       {found ? <Text style={s.hint}>{found.at ? 'Time found: ' + dayLabel(found.at) + ' ' + hm(found.at) + '. ' : ''}Saved as “{found.title}”.</Text> : null}
@@ -1203,6 +1215,7 @@ function ItemSheet({ item, notes, onNote, onClose, onSave, onDelete }) {
       ) : null}
       {event ? <TextInput style={[s.input, { fontSize: 16 }]} value={place} onChangeText={setPlace} placeholder="Place (optional)" placeholderTextColor={C.dim} maxLength={120} /> : null}
       {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
+      {!isNew ? <AfterEvent x={item} onRule={(q, words) => out(() => onRule(q, words))} /> : null}
       {!isNew ? <Tied notes={notes} x={item} onNote={(n) => {
         if (title !== item.title || at !== item.at || place !== (item.place || '') || repeat !== (item.repeat || '') || allDay !== !!item.allDay) { setError('Save your changes first, then open the note.'); return; }
         out(() => onNote(n));
@@ -1630,7 +1643,7 @@ function CalendarOptions({ set, phone, onAllow, onChange }) {
     </>
   );
 }
-function PhoneEventSheet({ x, notes, onNote, onHide, onClose }) {
+function PhoneEventSheet({ x, notes, onNote, onRule, onHide, onClose }) {
   const lastDay = x.allDay ? addDays(x.end, -1) : new Date(x.end), long = !sameDay(x.at, lastDay);
   return (
     <Sheet title="From your iPhone" left="Close" onClose={onClose}>{(out) => <>
@@ -1638,6 +1651,7 @@ function PhoneEventSheet({ x, notes, onNote, onHide, onClose }) {
       <Text style={[s.body, { marginBottom: 4 }]}>{x.allDay ? dayLabel(x.at) + (long ? ' to ' + dayLabel(lastDay) : '') + ', all day' : dayLabel(x.at) + ' ' + hm(x.at) + ' to ' + (long ? dayLabel(x.end) + ' ' : '') + hm(x.end)}</Text>
       {x.place ? <Text style={[s.body, { marginBottom: 4 }]}>{x.place}</Text> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, marginBottom: 16 }}><View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: x.cal.color }} /><Text style={s.dim}>{x.cal.title}</Text></View>
+      <AfterEvent x={x} onRule={(q, words) => out(() => onRule(q, words))} />
       <Tied notes={notes} x={x} onNote={(n) => out(() => onNote(n))} />
       <Btn label="Change it in Calendar" kind="blue" onPress={() => out(() => Linking.openURL('calshow:' + Math.round(x.at / 1000 - 978307200)).catch(() => {}))} />
       <View style={{ marginTop: 8 }}><Btn label={'Hide “' + x.cal.title + '”'} onPress={() => out(() => onHide(x.cal))} /></View>
@@ -2474,7 +2488,8 @@ function WardrobeSheet({ set, xp, mood, now, onChange, onClose }) {
   );
 }
 const LEADS = [[0, 'At the time'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [60, '1 h']];
-function OptionsSheet({ set, phone, onCalendar, onChange, onClose, onErase }) {
+const Door = ({ icon, label, sub, onPress }) => <Press accessibilityLabel={label} onPress={onPress} style={[s.card, s.item, { backgroundColor: C.raise, marginBottom: 8 }]}><Ionicons name={icon} size={20} color={C.gold} /><View style={{ flex: 1 }}><Text style={s.itemT}>{label}</Text>{sub ? <Text style={s.dim}>{sub}</Text> : null}</View><Ionicons name="chevron-forward" size={18} color={C.dim} /></Press>;
+function OptionsSheet({ set, bills, phone, onOpen, onCalendar, onChange, onClose, onErase }) {
   const [allowed, setAllowed] = useState(null);
   const [msg, setMsg] = useState('');
   const look = () => { if (NATIVE) Notifications.getPermissionsAsync().then((p) => setAllowed(p.granted)).catch(() => {}); };
@@ -2496,6 +2511,8 @@ function OptionsSheet({ set, phone, onCalendar, onChange, onClose, onErase }) {
   );
   return (
     <Sheet title="Options" left="Close" onClose={onClose}>{(out) => <>
+      <Door icon="card-outline" label="Bills and subscriptions" sub={totals(bills).length ? totalWord(bills) + ' a month' : ''} onPress={() => out(() => onOpen({ bills: true }))} />
+      <Door icon="bulb-outline" label="What the panda knows" onPress={() => out(() => onOpen({ knows: true }))} />
       <Text style={s.sec}>Your name</Text>
       <TextInput style={[s.input, { fontSize: 17 }]} value={set.name} onChangeText={(name) => onChange({ name })} placeholder="For the greeting" placeholderTextColor={C.dim} keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={30} autoCorrect={false} />
       <Text style={s.sec}>Look</Text>
@@ -2527,17 +2544,377 @@ function OptionsSheet({ set, phone, onCalendar, onChange, onClose, onErase }) {
       <Text style={s.hint}>Everything is stored only on this device.{set.photoOk ? ' Photos you show the panda are sent to be read, and My day’s server does not keep them.' : ''}{set.textOk ? ' Notes you ask the panda to tidy are sent to be sorted, and are not kept there either.' : ''}</Text>
       {set.textOk ? <Row label="Allow tidying notes"><Switch accessibilityLabel="Allow tidying notes" value trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ textOk: false })} /></Row> : null}
       {set.photoOk ? <Row label="Allow photo reading"><Switch accessibilityLabel="Allow photo reading" value trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ photoOk: false })} /></Row> : null}
-      <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
+      <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes, payments and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
     </>}</Sheet>
   );
 }
 
+// ---------- what the panda learns ----------
+// Everything here comes from taps the user makes anyway, and stays on the phone.
+// learn: { since, taps: [{ k, m, w, g }] (which reminder, minute of the day, weekend?, good time?), early: { item: { n, at } }, clear: { topic: time }, answered: day, rules: [...] }
+const LEARN = { since: 0, taps: [], early: {}, clear: {}, answered: '', rules: [] };
+const DAY_MS = 24 * 60 * MIN, AGAIN = 3; // "Already did it" this many times in a row
+const topicOf = (title) => String(title).trim().toLowerCase();
+const COMMON = new Set('the and for with from about take make call buy get test exam class lesson practice practise training match game meeting homework study read check clean bring feed water wash give send write finish every today tomorrow edzés óra meccs gyakorlás lecke teszt dolgozat vizsga házi hívd hívni venni vegyél írni csinálni find lány megbeszélés találkozó próba'.split(' '));
+/** The word that says what a plan is about: "Football practice" and "Football match" are both about football. */
+const mainWord = (title) => topicOf(title).split(/[^\p{L}\p{N}]+/u).find((w) => w.length > 2 && !COMMON.has(w)) || '';
+const ruleFits = (r, title) => (r.word ? topicOf(title).split(/[^\p{L}\p{N}]+/u).includes(r.word) : topicOf(title) === r.topic);
+const rulesFor = (rules, x, kind) => (rules || []).filter((r) => r.kind === kind && ruleFits(r, x.title));
+const needsOf = (rules, x) => rulesFor(rules, x, 'bring').map((r) => r.text).join(', ');
+const minuteOf = (t) => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes(); };
+const isWeekend = (t) => new Date(t).getDay() % 6 === 0;
+const minuteWord = (m) => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
+
+/** How well a time has worked before, from about -2 to 2. The same reminder counts three times as much as the others. */
+function habit(taps, topic, t) {
+  const m = minuteOf(t), w = isWeekend(t);
+  const sum = taps.reduce((n, p) => { const far = Math.abs(p.m - m); return far > 150 ? n : n + Math.exp(-((far / 45) ** 2)) * (p.w === w ? 1 : 0.4) * (p.k === topic ? 3 : 1) * (p.g ? 1 : -1.3); }, 0);
+  return 2 * Math.tanh(sum / 4);
+}
+const openHours = (t) => { const m = minuteOf(t); return m >= (isWeekend(t) ? 540 : 450) && m <= 1290; };
+/** Is this moment free, and did something just end? */
+function momentAt(busy, t) {
+  if (busy.some((y) => t > y.at - 10 * MIN && t < y.end)) return null;
+  const just = busy.find((y) => y.end <= t && t - y.end <= 20 * MIN);
+  return { after: just ? just.title : '' };
+}
+const busyIn = (items, from, to) => expand(items, from, to).filter((y) => y.type !== 'reminder' && !y.allDay && y.end > y.at);
+const whyOf = (best, busyNow) => (best.after ? 'right after ' + best.after : best.h > 0.6 ? 'a time that usually works for you' : busyNow ? 'when you are free' : '');
+/** The next good moment for something put off `n` times already, or null if there is none before `until`. */
+function betterTime(taps, title, now, items, n = 0, until = now + 36 * HOUR) {
+  const busy = busyIn(items, now, until), rings = expand(items, now, until).filter((y) => y.type === 'reminder' && !y.done).map((y) => y.at), topic = topicOf(title), step = 15 * MIN;
+  let best = null;
+  for (let t = Math.ceil((now + Math.min(180, 30 * (n + 1)) * MIN) / step) * step; t < until; t += step) {
+    const spot = openHours(t) && momentAt(busy, t);
+    if (!spot) continue;
+    const h = habit(taps, topic, t), hr = new Date(t).getHours();
+    const score = h + (spot.after ? 0.5 : 0) + (hr >= 16 && hr < 20 ? 0.25 : 0) - ((t - now) / HOUR) * 0.12 - (rings.some((r) => Math.abs(r - t) < 10 * MIN) ? 0.2 : 0);
+    if (!best || score > best.score + 1e-9) best = { at: t, score, h, after: spot.after };
+  }
+  return best && { at: best.at, why: whyOf(best, busy.some((y) => y.at <= now && y.end > now)) };
+}
+/** A better regular time of day for a reminder that keeps being forgotten. */
+function betterMinute(taps, x, now, items) {
+  const day = dayStart(x.repeat ? nextTime(x, Math.max(now, x.at - 1)) : addDays(now, 1)), busy = busyIn(items, day, addDays(day, 1)).filter((y) => y.id.split('@')[0] !== x.id), old = minuteOf(x.at);
+  let best = null;
+  for (let m = 450; m <= 1290; m += 15) {
+    const t = new Date(day).setHours(Math.floor(m / 60), m % 60, 0, 0), spot = Math.abs(m - old) >= 45 && openHours(t) && momentAt(busy, t);
+    if (!spot) continue;
+    const h = habit(taps, topicOf(x.title), t), score = h + (spot.after ? 0.5 : 0) + (m >= 960 && m < 1200 ? 0.25 : 0) - Math.abs(m - old) / 1200;
+    if (!best || score > best.score + 1e-9) best = { m, score, h, after: spot.after };
+  }
+  return best && whyOf(best) ? { m: best.m, why: whyOf(best) } : { m: old, why: '' }; // without a reason it does not guess
+}
+const keyDay = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
+/** One occurrence of a saved reminder, found by its id. */
+function findItem(items, id) {
+  const [base, k] = id.split('@'), x = items.find((y) => y.id === base);
+  return !x ? null : k ? single(x, k, (x.moved && x.moved[k]) || atTimeOf(keyDay(k), x.at)) : x;
+}
+/** Reminders that were not done: every missed day of a repeating one, or a single one that is late after being put off. */
+function missesOf(x, from, now) {
+  const late = now - 4 * HOUR;
+  if (x.type !== 'reminder' || x.quiet || from >= late) return [];
+  if (x.repeat) return expand([x], from, late).filter((y) => !y.done && y.at > from && y.at < late);
+  return !x.done && x.at > from && x.at < late ? [x] : [];
+}
+/** What a tap teaches. `how`: done, later (not now) or early (already did it). */
+function learnTap(d, x, how, t) {
+  const learn = d.learn, base = x.id.split('@')[0], tap = (g) => [...learn.taps.slice(-299), { k: topicOf(x.title), m: minuteOf(t), w: isWeekend(t), g }];
+  if (x.type !== 'reminder') return learn;
+  const early = { ...learn.early };
+  if (how === 'early') {
+    const was = early[base], item = d.items.find((y) => y.id === base);
+    early[base] = { n: was && item && !missesOf(item, was.at, t).length ? was.n + 1 : 1, at: Math.max(x.at, t) };
+    return { ...learn, early };
+  }
+  delete early[base];
+  // ticking everything off at bedtime says nothing about a good time, so only a quick "Done" counts
+  const fresh = t > x.at - 5 * MIN && t < x.at + 90 * MIN;
+  return { ...learn, early, taps: how === 'later' ? (t > x.at - 5 * MIN ? tap(false) : learn.taps) : fresh ? tap(true) : learn.taps };
+}
+/** "Not now": finds a better moment by itself. A daily one is left for tomorrow when today has no good moment any more. */
+function notNow(d, id, now, items) {
+  const x = findItem(d.items, id), [base, k] = id.split('@');
+  if (!x || x.done) return { db: d };
+  const learn = learnTap(d, x, 'later', now), own = d.items.find((y) => y.id === base), n = (own.put && own.put[k || '_']) || 0;
+  const until = x.repeat ? Math.min(now + 36 * HOUR, x.repeat === 'daily' || x.repeat === 'weekdays' ? addDays(now, 1).getTime() : nextTime(own, Math.max(now, x.at)) - HOUR) : now + 36 * HOUR;
+  const gone = (x.repeat === 'daily' || x.repeat === 'weekdays') && k !== dayKey(now);
+  const best = gone ? null : betterTime(learn.taps, x.title, now, items.filter((y) => y.id !== id && y.id !== base), n, until);
+  const put = (list) => list.map((y) => (y.id === base ? { ...y, put: { ...(k ? { [k]: n + 1 } : { _: n + 1 }) } } : y));
+  return { db: { ...d, learn, items: put(best ? moveTo(d.items, id, best.at) : skipDay(d.items, id)) }, at: best ? best.at : 0, why: best ? best.why : '', x };
+}
+
+// ---------- the one question a day ----------
+/** What the panda would like to ask now, or null. At most one a day, and not right before or during an event. */
+function questionFor(db, now) {
+  const learn = db.learn;
+  if (learn.answered === dayKey(now) || !learn.since) return null;
+  if (expand(db.items, now, now + 15 * MIN).some((y) => y.type === 'event' && !y.allDay && !y.done && y.end > now && y.at < now + 15 * MIN)) return null;
+  const own = db.items.filter((x) => !x.cal && x.type === 'reminder');
+  const free = own.find((x) => x.repeat && !x.quiet && learn.early[x.id] && learn.early[x.id].n >= AGAIN);
+  if (free) return { kind: 'letgo', x: free, n: learn.early[free.id].n };
+  const topics = {};
+  own.forEach((x) => {
+    const k = topicOf(x.title), list = missesOf(x, Math.max(learn.since, learn.clear[k] || 0, now - 14 * DAY_MS), now);
+    if (!list.length) return;
+    const t = topics[k] || (topics[k] = { kind: 'slip', k, x, n: 0, ids: [] });
+    t.n += list.length + (!x.repeat && x.put ? 1 : 0); t.ids.push(...list.map((y) => y.id));
+    if (x.repeat) t.x = x;
+  });
+  const slip = Object.values(topics).filter((t) => t.n > 1).sort((a, b) => b.n - a.n)[0];
+  if (slip) return slip;
+  const bill = db.bills.find((b) => (b.late || 0) > 1);
+  return bill ? { kind: 'late', b: bill } : null;
+}
+const settle = (d, now, topic, more = {}) => ({ ...d, learn: { ...d.learn, answered: dayKey(now), ...(topic ? { clear: { ...d.learn.clear, [topic]: now } } : {}), ...more } });
+const addRule = (d, r) => ({ ...d, learn: { ...d.learn, rules: [...d.learn.rules.filter((o) => !(o.kind === r.kind && o.word === r.word && o.topic === r.topic && (r.kind !== 'bring' || topicOf(o.text) === topicOf(r.text)))), { id: newId(), ...r }] } });
+/** Moves a repeating reminder to another time of day. Today's one keeps its time if it has not rung yet. */
+function setMinute(items, id, m, now) {
+  return items.map((x) => {
+    if (x.id !== id) return x;
+    const at = (t) => new Date(t).setHours(Math.floor(m / 60), m % 60, 0, 0);
+    if (!x.repeat) return { ...x, at: at(now) > now ? at(now) : at(addDays(now, 1)) };
+    const k = dayKey(now), today = atTimeOf(new Date(now), x.at), keep = fallsOn(x, dayStart(now)) && !(x.doneOn && x.doneOn[k]) && !(x.moved && x.moved[k]) && at(now) <= now && today > now;
+    return { ...x, at: at(x.at), moved: keep ? { ...x.moved, [k]: today } : x.moved || {} };
+  });
+}
+const KINDS = {
+  bring: { icon: 'bag-handle-outline', ask: 'What was missing?', hint: 'Shin guards', save: 'Remind me to bring it', done: 'I will ask about it the evening before.', say: (r) => 'Asks the evening before: “' + r.text + ' ready?”' },
+  early: { icon: 'walk-outline', ask: 'How much earlier should I tell you to get ready?', save: 'Tell me earlier', done: 'I will tell you when to get ready.', say: (r) => 'Tells you to get ready ' + leadWord(r.min) + ' before' },
+  step: { icon: 'footsteps-outline', ask: 'What is a two-minute way to start?', hint: 'Open the book', save: 'Show me this step', done: 'I will only ask for the first step.', say: (r) => 'First step: “' + r.text + '”' },
+};
+const leadWord = (m) => (m % 60 ? m + ' min' : m / 60 + (m === 60 ? ' hour' : ' hours'));
+const aboutRule = (r) => (r.word ? 'Everything with “' + r.word.charAt(0).toUpperCase() + r.word.slice(1) + '”' : '“' + r.title + '”');
+/** The small form behind each fix. */
+function FixForm({ kind, title, onSave, onBack }) {
+  const K1 = KINDS[kind], word = mainWord(title), wide1 = word && topicOf(title) !== word;
+  const [text, setText] = useState(kind === 'step' ? stepsFor(title)[0] : ''), [min, setMin] = useState(20), [wide, setWide] = useState(!!word), [error, setError] = useState('');
+  function save() {
+    const t = text.trim();
+    if (kind !== 'early' && !t) { setError('Write one thing first.'); return; }
+    onSave({ kind, title, topic: topicOf(title), word: wide ? word : '', ...(kind === 'early' ? { min } : { text: t.charAt(0).toUpperCase() + t.slice(1) }) }, K1.done);
+  }
+  return (
+    <Appear>
+      <Text style={[s.itemT, { marginBottom: 10 }]}>{K1.ask}</Text>
+      {kind === 'early' ? <View style={s.wrap}>{[10, 20, 30, 45, 60].map((m) => <Chip key={m} label={leadWord(m)} on={min === m} onPress={() => setMin(m)} />)}</View>
+        : <TextInput accessibilityLabel={K1.ask} autoFocus={kind === 'bring'} style={[s.input, { fontSize: 17 }]} value={text} onChangeText={(t) => { setText(t); setError(''); }} placeholder={K1.hint} placeholderTextColor={C.dim} maxLength={80} returnKeyType="done" onSubmitEditing={save} keyboardAppearance={C.dark ? 'dark' : 'light'} />}
+      {wide1 ? <View style={s.wrap}><Chip label={'Everything with “' + word.charAt(0).toUpperCase() + word.slice(1) + '”'} on={wide} onPress={() => setWide(true)} /><Chip label={'Only “' + clip(title, 24) + '”'} on={!wide} onPress={() => setWide(false)} /></View> : null}
+      {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
+      <View style={{ flexDirection: 'row', gap: 8 }}><Btn flex label="Back" onPress={onBack} /><Btn flex label="Save" kind="blue" onPress={save} /></View>
+    </Appear>
+  );
+}
+const WHAT = [['did', 'I did it'], ['forgot', 'I forgot'], ['early', 'I started too late'], ['bring', 'I didn’t have something'], ['step', 'I couldn’t get started'], ['changed', 'Plans changed']];
+/** The panda's question on Home. `change` gets a function from the saved data to the new saved data, and words for the message. */
+function PandaAsks({ q, db, now, pal, change }) {
+  const [step, setStep] = useState('ask'), [min, setMin] = useState(null);
+  const title = q.kind === 'late' ? q.b.name : q.x.title, near1 = useMemo(() => (q.kind === 'slip' ? betterMinute(db.learn.taps, q.x, now, db.items) : null), [q.k]);
+  const finish = (fn, words) => { cheer(); smooth(); change((d) => settle(fn ? fn(d) : d, Date.now(), q.k), words); };
+  const pick = (k) => {
+    buzz();
+    if (k === 'did') finish((d) => { const left = q.ids.filter((id) => !isDone(d.items, id)); return { ...d, xp: d.xp + left.length * XP.reminder, items: left.reduce((l, id) => setDone(l, id, true), d.items) }; }, 'Ticked. Well done!');
+    else if (k === 'changed') finish(null, 'No problem.');
+    else { smooth(); setStep(k); }
+  };
+  const at = min !== null ? min : near1 && near1.m;
+  return (
+    <Appear style={[s.card, { padding: 15, marginBottom: 16, borderColor: C.gold, borderWidth: 1.5 }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+        <Panda label="Panda asking" size={46} mood={q.kind === 'slip' ? 'happy' : 'proud'} skin={pal.skin} wear={pal.wear} />
+        <Text style={[s.body, { flex: 1 }]}>{q.kind === 'letgo' ? <>You did <Text style={s.hot}>{title}</Text> {q.n} times without me. Shall I stop reminding you?</>
+          : q.kind === 'late' ? <>You paid <Text style={s.hot}>{title}</Text> late twice. Shall I remind you earlier?</> : <><Text style={s.hot}>{title}</Text> slipped {q.n === 2 ? 'twice' : q.n + ' times'} lately. What happened?</>}</Text>
+        {step === 'ask' ? <Pressable accessibilityRole="button" accessibilityLabel="Not today" hitSlop={12} onPress={() => { buzz(); smooth(); change((d) => settle(d, Date.now()), ''); }}><Ionicons name="close" size={20} color={C.dim} /></Pressable> : null}
+      </View>
+      {q.kind === 'letgo' ? <View style={{ flexDirection: 'row', gap: 8 }}><Btn flex label="Keep it" onPress={() => finish((d) => ({ ...d, learn: { ...d.learn, early: { ...d.learn.early, [q.x.id]: { n: -AGAIN, at: now } } } }), 'I will keep reminding you.')} />
+        <Btn flex label="Yes, stop" kind="blue" onPress={() => finish((d) => ({ ...d, items: d.items.map((x) => (x.id === q.x.id ? { ...x, quiet: now } : x)) }), 'You don’t need me for that. So proud!')} /></View> : null}
+      {q.kind === 'late' ? <View style={{ flexDirection: 'row', gap: 8 }}><Btn flex label="It was on time" onPress={() => finish((d) => ({ ...d, bills: d.bills.map((b) => (b.id === q.b.id ? { ...b, late: 0 } : b)) }), 'Good to know.')} />
+        <Btn flex label={q.b.before < 7 ? 'Yes, a week before' : 'Yes, two weeks'} kind="blue" onPress={() => finish((d) => ({ ...d, bills: d.bills.map((b) => (b.id === q.b.id ? { ...b, late: 0, before: b.before < 7 ? 7 : 14 } : b)) }), 'I will tell you earlier.')} /></View> : null}
+      {q.kind === 'slip' && step === 'ask' ? <View style={[s.wrap, { marginBottom: 0 }]}>{WHAT.map(([k, l]) => <Chip key={k} label={l} on={k === 'did'} onPress={() => pick(k)} />)}</View> : null}
+      {KINDS[step] ? <FixForm kind={step} title={title} onBack={() => setStep('ask')} onSave={(r, words) => finish((d) => addRule(d, r), words)} /> : null}
+      {step === 'forgot' ? (
+        <Appear>
+          <Text style={[s.body, { marginBottom: 10 }]}>{at === minuteOf(q.x.at) ? 'Pick a time that suits you better.' : <>How about <Text style={s.hot}>{minuteWord(at)}</Text> instead of {hm(q.x.at)}{min === null && near1.why ? ', ' + near1.why : ''}?</>}</Text>
+          <View style={[s.row, { marginBottom: 6 }]}><Text style={s.rowT}>Time</Text><When label="Time" mode="time" value={new Date(now).setHours(Math.floor(at / 60), at % 60, 0, 0)} onPick={(t) => setMin(minuteOf(t))} /></View>
+          <View style={{ flexDirection: 'row', gap: 8 }}><Btn flex label="Back" onPress={() => setStep('ask')} /><Btn flex disabled={at === minuteOf(q.x.at)} label={at === minuteOf(q.x.at) ? 'Move it' : 'Move to ' + minuteWord(at)} kind="blue" onPress={() => finish((d) => ({ ...d, items: setMinute(d.items, q.x.id, at, Date.now()) }), 'Moved to ' + minuteWord(at) + '.')} /></View>
+        </Appear>
+      ) : null}
+    </Appear>
+  );
+}
+/** "Forgot something" and "I was late", on an event that has begun. */
+function AfterEvent({ x, onRule }) {
+  const [kind, setKind] = useState('');
+  if (x.at > Date.now() || x.type !== 'event') return null;
+  if (kind) return <View style={[s.card, { backgroundColor: 'transparent', padding: 14, marginBottom: 12 }]}><FixForm kind={kind} title={x.title} onBack={() => setKind('')} onSave={onRule} /></View>;
+  return <View style={{ marginBottom: 4 }}><Text style={s.sec}>Did something go wrong?</Text><View style={s.wrap}><Chip label="Forgot something" onPress={() => setKind('bring')} />{x.allDay ? null : <Chip label="I was late" onPress={() => setKind('early')} />}</View></View>;
+}
+/** "What the panda knows about you": every line can be changed or deleted. */
+function KnowsSheet({ db, change, onClose }) {
+  const { taps, rules } = db.learn, good = taps.filter((t) => t.g), gone = db.items.filter((x) => x.quiet), [edit, setEdit] = useState(null), words = useRef('');
+  const hours = {};
+  good.forEach((t) => { const h = Math.floor(t.m / 60); hours[h] = (hours[h] || 0) + 1; });
+  const top = Object.entries(hours).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([h]) => Number(h)).sort((a, b) => a - b), topics = [...new Set(good.map((t) => t.k))].map((k) => { const l = good.filter((t) => t.k === k).map((t) => t.m).sort((a, b) => a - b); return [k, l.length, l[Math.floor(l.length / 2)]]; }).filter((t) => t[1] > 2).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const Line = ({ icon, head, text, onDelete, label, children }) => (
+    <View style={[s.card, s.item, { backgroundColor: C.raise, marginBottom: 8 }]}><Ionicons name={icon} size={20} color={C.gold} /><View style={{ flex: 1 }}><Text style={[s.itemT, { fontSize: 16 }]}>{head}</Text>{text ? <Text style={[s.dim, { marginTop: 2 }]}>{text}</Text> : null}{children}</View>
+      {onDelete ? <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={10} onPress={() => { buzz(); smooth(); onDelete(); }}><Ionicons name="trash-outline" size={20} color={C.red} /></Pressable> : null}</View>
+  );
+  return (
+    <Sheet title="What the panda knows" left="Close" onClose={onClose}>{() => <>
+      <Text style={s.hint}>The panda learns from the buttons you tap on reminders. It stays on your iPhone, and you can change any of it.</Text>
+      <Text style={[s.sec, { marginTop: 0 }]}>Your good times</Text>
+      {good.length < 8 ? Line({ icon: 'time-outline', head: 'Still getting to know you', text: good.length + ' of 8. Tap “Done” when a reminder rings and you do it.' }) : Line({ icon: 'time-outline', head: 'You get most done around ' + top.map((h) => minuteWord(h * 60)).join(' and '), text: '“Not now” brings things back around then.' })}
+      {topics.map(([k, n, m]) => <View key={k}>{Line({ icon: 'checkmark-circle-outline', head: k.charAt(0).toUpperCase() + k.slice(1), text: 'Works best around ' + minuteWord(Math.round(m / 5) * 5), label: 'Forget the time for ' + k, onDelete: () => change((d) => ({ ...d, learn: { ...d.learn, taps: d.learn.taps.filter((t) => t.k !== k) } })) })}</View>)}
+      <Text style={s.sec}>What it does for you</Text>
+      {rules.length ? null : <Text style={s.hint}>Nothing yet. When the same thing goes wrong twice, the panda asks what happened and remembers the fix here. You can also tap an event after it starts and choose “Forgot something”.</Text>}
+      {rules.map((r) => <View key={r.id}>{Line({ icon: KINDS[r.kind].icon, head: aboutRule(r), text: edit === r.id ? '' : KINDS[r.kind].say(r), label: 'Delete ' + aboutRule(r), onDelete: () => change((d) => ({ ...d, learn: { ...d.learn, rules: d.learn.rules.filter((o) => o.id !== r.id) } })),
+        children: edit !== r.id ? <Pressable accessibilityRole="button" accessibilityLabel={'Change ' + aboutRule(r)} hitSlop={8} onPress={() => { buzz(); words.current = r.text || ''; setEdit(r.id); }} style={{ paddingTop: 6 }}><Text style={{ color: C.blue, fontSize: 15, fontWeight: '600' }}>Change</Text></Pressable>
+          : r.kind === 'early' ? <View style={[s.wrap, { marginTop: 8, marginBottom: 0 }]}>{[10, 20, 30, 45, 60].map((m) => <Chip key={m} air label={leadWord(m)} on={r.min === m} onPress={() => { change((d) => ({ ...d, learn: { ...d.learn, rules: d.learn.rules.map((o) => (o.id === r.id ? { ...o, min: m } : o)) } })); setEdit(null); }} />)}</View>
+            : <TextInput accessibilityLabel="New words" autoFocus defaultValue={r.text} maxLength={80} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} style={[s.input, { backgroundColor: C.sheet, fontSize: 16, marginTop: 8, marginBottom: 0 }]} onChangeText={(t) => { words.current = t; }} onBlur={() => { const t = words.current.trim(); if (t) change((d) => ({ ...d, learn: { ...d.learn, rules: d.learn.rules.map((o) => (o.id === r.id ? { ...o, text: t } : o)) } })); setEdit(null); }} /> })}</View>)}
+      {gone.length ? <Text style={s.sec}>You do these without reminders</Text> : null}
+      {gone.map((x) => <View key={x.id}>{Line({ icon: 'leaf-outline', head: x.title, children: <Pressable accessibilityRole="button" accessibilityLabel={'Remind me again about ' + x.title} hitSlop={8} style={{ paddingTop: 6 }} onPress={() => { cheer(); smooth(); change((d) => ({ ...d, learn: { ...d.learn, clear: { ...d.learn.clear, [topicOf(x.title)]: Date.now() }, early: Object.fromEntries(Object.entries(d.learn.early).filter(([k]) => k !== x.id)) }, items: d.items.map((y) => (y.id === x.id ? { ...y, quiet: 0, skip: { ...y.skip, ...skipsSince(y) } } : y)) })); }}><Text style={{ color: C.blue, fontSize: 15, fontWeight: '600' }}>Remind me again</Text></Pressable> })}</View>)}
+      {taps.length || rules.length ? <View style={{ marginTop: 10 }}><Btn label="Forget all of this" kind="red" onPress={() => { const go1 = () => change((d) => ({ ...d, learn: { ...LEARN, since: Date.now(), answered: d.learn.answered } })); if (NATIVE) Alert.alert('Forget what the panda learned?', 'Your reminders stay. Good times and fixes are deleted.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Forget', style: 'destructive', onPress: go1 }]); else go1(); }} /></View> : null}
+    </>}</Sheet>
+  );
+}
+/** The day a reminder was switched off until today, so coming back does not show old ones as missed. */
+function skipsSince(x) {
+  const out = {};
+  for (let d = dayStart(x.quiet); d < dayStart(Date.now()); d = addDays(d, 1)) out[dayKey(d)] = true;
+  return out;
+}
+
+// ---------- bills and subscriptions ----------
+const OFTEN = [['weekly', 'Weekly', 0, 52 / 12], ['monthly', 'Monthly', 1, 1], ['quarterly', 'Every 3 months', 3, 1 / 3], ['yearly', 'Yearly', 12, 1 / 12], ['', 'Once', 0, 0]];
+const MONEYS = ['Ft', '€', '$', '£'];
+const homeMoney = () => { let z = ''; try { z = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { /* not known */ } return z === 'Europe/Budapest' ? 'Ft' : z === 'Europe/London' ? '£' : /^Europe/.test(z) ? '€' : '$'; };
+const groups = (n, gap) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, gap);
+function money(n, cur) {
+  const v = Math.round(n * 100) / 100, whole = Math.floor(v), part = Math.round((v - whole) * 100), cents = part ? '.' + pad(part) : '';
+  return cur === 'Ft' ? groups(Math.round(v), '\u00a0') + '\u00a0Ft' : cur + groups(whole, ',') + cents;
+}
+/** "2 990", "2.990" and "2,990" are thousands, "9,99" and "9.99" are cents. */
+function readCost(t) {
+  const c = String(t).replace(/[\s\u00a0]/g, '').replace(/[^\d.,]/g, ''), n = /^\d{1,3}([.,]\d{3})+$/.test(c) ? c.replace(/[.,]/g, '') : c.replace(/[.,](?=.*[.,])/g, '').replace(',', '.');
+  return n && Number.isFinite(Number(n)) ? Number(n) : 0;
+}
+function billDate(b, i) {
+  const a = new Date(b.at), o = OFTEN.find((x) => x[0] === b.repeat);
+  if (b.repeat === 'weekly') return addDays(a, i * 7);
+  const first = new Date(a.getFullYear(), a.getMonth() + i * o[2], 1);
+  return new Date(first.getFullYear(), first.getMonth(), Math.min(a.getDate(), lastOf(first)));
+}
+function billDates(b, from, to) {
+  const out = [];
+  for (let i = 0; i < 2000; i++) { const d = billDate(b, i); if (d.getTime() >= to) break; if (d >= from) out.push(d.getTime()); if (!b.repeat) break; }
+  return out;
+}
+const daysTo = (t, now) => Math.round((dayStart(t) - dayStart(now)) / DAY_MS);
+/** The payment that matters now. A bill stays until it is ticked as paid, a subscription pays itself. */
+function billDue(b, now) {
+  const from = b.sub ? dayStart(now) : Math.max(dayStart(b.since), addDays(now, -60)), at = billDates(b, from, addDays(now, 800).getTime()).find((t) => !(b.paid && b.paid[dayKey(t)]));
+  return at ? { b, at, k: dayKey(at), days: daysTo(at, now) } : null;
+}
+const dueSoon = (bills, now) => bills.map((b) => billDue(b, now)).filter((x) => x && x.days <= x.b.before).sort((a, b) => a.at - b.at);
+const dayWord = (n) => (n < -1 ? -n + ' days late' : n === -1 ? '1 day late' : n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : 'In ' + n + ' days');
+/** What is paid every month, by currency. A free trial counts only once it is over. */
+function totals(bills, now = Date.now()) {
+  const sum = {};
+  bills.filter((b) => !b.trial || now >= addDays(b.at, 1).getTime()).forEach((b) => { const per = OFTEN.find((x) => x[0] === b.repeat)[3]; if (per) sum[b.cur] = (sum[b.cur] || 0) + b.cost * per; });
+  return Object.entries(sum);
+}
+const totalWord = (bills, times = 1) => totals(bills).map(([c, n]) => money(n * times, c)).join(' + ');
+function billRings(db, now) {
+  const out = [], nine = (t) => new Date(t).setHours(9, 0, 0, 0);
+  db.bills.forEach((b) => billDates(b, dayStart(now), addDays(now, 45).getTime()).slice(0, 3).filter((t) => !(b.paid && b.paid[dayKey(t)])).forEach((t, i) => {
+    const trial = b.trial && t === dayStart(b.at).getTime(), cost = money(b.cost, b.cur);
+    (b.before ? (b.sub && !trial ? [b.before] : [b.before, 0]) : [0]).forEach((n) => {
+      const at = nine(addDays(t, -n));
+      if (at > now) out.push({ id: 'bill:' + b.id + ':' + dayKey(t) + ':' + n, at, title: trial ? b.name + ': free trial ends ' + dayWord(n).toLowerCase() : b.name + ': ' + cost + ' ' + dayWord(n).toLowerCase(), body: trial ? 'Cancel before then, or it costs ' + cost + '.' : b.sub ? 'It renews by itself. Still using it?' : 'Time to pay it.' });
+    });
+  }));
+  return out;
+}
+const payBill = (d, id, k, now) => ({ ...d, bills: d.bills.map((b) => (b.id === id ? { ...b, paid: { ...b.paid, [k]: now }, late: daysTo(keyDay(k), now) < 0 ? (b.late || 0) + 1 : 0 } : b)) });
+/** One payment: only what is useful right now. */
+function PayCard({ due, change, onOpen }) {
+  const { b, days, k } = due, trial = b.trial && k === dayKey(b.at), late = days < 0, close = days <= Math.max(b.before, 0), no = b.unused || 0;
+  const patch = (p, words) => { smooth(); change((d) => ({ ...d, bills: d.bills.map((x) => (x.id === b.id ? { ...x, ...p } : x)) }), words); };
+  const gone = () => { cheer(); smooth(); change((d) => ({ ...d, bills: d.bills.filter((x) => x.id !== b.id) }), b.name + ' is off your list' + (b.repeat ? '. That saves ' + money(b.cost * OFTEN.find((x) => x[0] === b.repeat)[3] * 12, b.cur) + ' a year' : '')); };
+  const ask1 = b.sub && !trial && close && b.asked !== k, nudge = b.sub && !trial && close && b.asked === k && no > 1;
+  return (
+    <Press accessibilityLabel={'Payment ' + b.name} onPress={onOpen} style={[s.card, s.item, { marginBottom: 10 }, late && { borderColor: C.orange, borderWidth: 2 }]}>
+      <Ionicons name={b.sub ? 'repeat' : 'card-outline'} size={22} color={C.gold} />
+      <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: 'row', gap: 8 }}><Text style={[s.itemT, { flex: 1 }]}>{b.name}</Text><Text style={s.itemT}>{money(b.cost, b.cur)}</Text></View>
+        <Text style={[s.dim, { marginTop: 2 }]}>{trial ? 'Free trial ends ' + dayWord(days).toLowerCase() : dayWord(days) + (b.sub ? ', pays by itself' : '')}</Text>
+        {trial ? <View style={s.fixes}><Chip label="I cancelled it" onPress={gone} /><Chip label="I’ll keep it" onPress={() => patch({ trial: false, asked: k }, 'Okay, I will count it in.')} /></View> : null}
+        {!b.sub && close ? <View style={s.fixes}><Chip label="Paid" onPress={() => { cheer(); smooth(); change((d) => payBill(d, b.id, k, Date.now()), 'Paid. One less thing to think about.'); }} /></View> : null}
+        {ask1 ? <View style={s.fixes}><Text style={[s.dim, { width: '100%', color: C.text }]}>Did you use it lately?</Text><Chip label="Yes" onPress={() => patch({ asked: k, unused: 0 }, '')} /><Chip label="No" onPress={() => patch({ asked: k, unused: no + 1 }, no ? '' : 'Okay. I will ask again next time.')} /></View> : null}
+        {nudge ? <View style={s.fixes}><Text style={[s.dim, { width: '100%', color: C.text }]}>You said no {no} times in a row. Maybe cancel it?</Text><Chip label="I cancelled it" onPress={gone} /><Chip label="Keep it" onPress={() => patch({ unused: 0 }, '')} /></View> : null}
+      </View>
+    </Press>
+  );
+}
+function BillsSheet({ db, now, start, change, onClose }) {
+  const [form, setForm] = useState(start || null), saver = useRef(null), bills = db.bills, list = bills.map((b) => billDue(b, now) || { b, at: 0, days: 999 }).sort((a, b) => a.days - b.days);
+  const back = form && !start ? () => { Keyboard.dismiss(); smooth(); setForm(null); } : null, isNew = form && !form.id;
+  const save = () => { const fn = saver.current(); if (!fn) return null; if (!back) return fn; fn(); back(); return null; };
+  return (
+    <Sheet title={!form ? 'Bills and subscriptions' : isNew ? 'New payment' : 'Edit payment'} left={!form ? 'Close' : back ? 'Back' : 'Cancel'} onLeft={back} action={form ? (isNew ? 'Add' : 'Save') : ''} onAction={save} onClose={onClose}>{() => (form ? <BillForm key={form.id || 'new'} bill={form} last={bills[bills.length - 1]} saver={saver} onDelete={() => { change((d) => ({ ...d, bills: d.bills.filter((x) => x.id !== form.id) }), form.name + ' deleted'); back(); }} change={change} /> : <>
+      {totals(bills).length ? <View style={{ alignItems: 'center', marginTop: 4, marginBottom: 18 }}><Text style={{ color: C.text, fontSize: 32, fontWeight: '700', textAlign: 'center' }}>{totalWord(bills)}</Text><Text style={s.dim}>a month, or {totalWord(bills, 12)} a year</Text></View>
+        : bills.length ? null : <Text style={[s.hint, { textAlign: 'center', marginTop: 10, marginBottom: 18 }]}>Add what you pay for, like Spotify or your phone bill. I will add it up and tell you before each payment.</Text>}
+      {list.map(({ b, at, days }) => (
+        <Press key={b.id} accessibilityLabel={'Change ' + b.name} onPress={() => { buzz(); smooth(); setForm(b); }} style={[s.card, s.item, { backgroundColor: C.raise, marginBottom: 8 }]}>
+          <Ionicons name={b.sub ? 'repeat' : 'card-outline'} size={20} color={C.gold} />
+          <View style={{ flex: 1 }}><Text style={s.itemT}>{b.name}</Text><Text style={[s.dim, { marginTop: 2 }, days < 0 && { color: C.orange }]}>{!at ? 'Paid' : (b.trial && at === dayStart(b.at).getTime() ? 'Trial ends ' + dayLabel(at).replace(/^To/, 'to') : days < 0 ? dayWord(days) : dayLabel(at))}</Text></View>
+          <View style={{ alignItems: 'flex-end' }}><Text style={s.itemT}>{money(b.cost, b.cur)}</Text><Text style={s.dim}>{OFTEN.find((x) => x[0] === b.repeat)[1].toLowerCase()}</Text></View>
+        </Press>
+      ))}
+      <View style={{ marginTop: 6 }}><Btn label="Add a payment" kind="blue" onPress={() => { buzz(); smooth(); setForm({}); }} /></View>
+    </>)}</Sheet>
+  );
+}
+function BillForm({ bill, last, saver, onDelete, change }) {
+  const isNew = !bill.id, [name, setName] = useState(bill.name || ''), [cost, setCost] = useState(bill.cost ? String(bill.cost) : ''), [cur, setCur] = useState(bill.cur || (last ? last.cur : homeMoney())), [sub, setSub] = useState(bill.sub !== false), [trial, setTrial] = useState(!!bill.trial);
+  const [repeat, setRepeat] = useState(bill.repeat === undefined ? 'monthly' : bill.repeat), [at, setAt] = useState(() => { const d = bill.id && billDue(bill, Date.now()); return d ? d.at : bill.at || addDays(Date.now(), 7).getTime(); }), [before, setBefore] = useState(bill.before === undefined ? 3 : bill.before), [error, setError] = useState('');
+  const shown = useRef(at).current;
+  function save() {
+    const t = name.trim(), c = readCost(cost), day = dayStart(at).getTime();
+    if (!t) { setError('Give it a name first.'); return null; }
+    if (!c) { setError('How much is it?'); return null; }
+    // the first date is kept when nothing about it changed, so "the 31st" stays the 31st
+    const same = !isNew && repeat === bill.repeat && sameDay(at, shown);
+    const b = { ...bill, id: bill.id || newId(), name: t, cost: c, cur, sub: sub && !!repeat, trial: sub && !!repeat && trial, repeat, before, at: same ? bill.at : day, since: isNew || !same ? Math.min(day, Date.now()) : bill.since };
+    return () => change((d) => ({ ...d, bills: isNew ? [...d.bills, b] : d.bills.map((x) => (x.id === b.id ? b : x)) }), isNew ? b.name + ' added' : '');
+  }
+  saver.current = save;
+  return (
+    <Appear>
+      <TextInput accessibilityLabel="Payment name" autoFocus={isNew} style={s.input} value={name} onChangeText={(t) => { setName(t); setError(''); }} placeholder={sub ? 'Spotify' : 'Electricity'} placeholderTextColor={C.dim} maxLength={60} keyboardAppearance={C.dark ? 'dark' : 'light'} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 12 }}><TextInput accessibilityLabel="Cost" style={[s.input, { flex: 1, minWidth: 0, marginBottom: 0 }]} value={cost} onChangeText={(t) => { setCost(t); setError(''); }} placeholder="Cost" placeholderTextColor={C.dim} keyboardType="decimal-pad" maxLength={12} keyboardAppearance={C.dark ? 'dark' : 'light'} />{MONEYS.map((m) => <Chip key={m} label={m} on={cur === m} onPress={() => setCur(m)} />)}</View>
+      <View style={s.wrap}><Chip label="Subscription" on={sub} onPress={() => { setSub(true); if (!repeat) setRepeat('monthly'); }} /><Chip label="Bill I pay myself" on={!sub} onPress={() => setSub(false)} /></View>
+      <Text style={[s.sec, { marginTop: 0 }]}>How often</Text>
+      <View style={s.wrap}>{OFTEN.filter((o) => o[0] || !sub).map(([k, l]) => <Chip key={k} label={l} on={repeat === k} onPress={() => setRepeat(k)} />)}</View>
+      {sub ? <Row label="Free trial right now"><Switch accessibilityLabel="Free trial right now" value={trial} trackColor={{ true: C.green, false: C.track }} onValueChange={setTrial} /></Row> : null}
+      <View style={s.row}><Text style={s.rowT}>{sub && trial ? 'Trial ends' : 'Next payment'}</Text><When label="Next payment" mode="date" value={at} onPick={setAt} /></View>
+      <Text style={[s.sec, { marginTop: 0 }]}>Remind me</Text>
+      <View style={s.wrap}>{[...new Set([0, 1, 3, 7, before])].sort((a, b) => a - b).map((n) => <Chip key={n} label={n === 0 ? 'That day' : n === 7 ? '1 week before' : n === 14 ? '2 weeks before' : n + (n === 1 ? ' day before' : ' days before')} on={before === n} onPress={() => setBefore(n)} />)}</View>
+      {error ? <Text accessibilityRole="alert" style={[s.hint, { color: C.red }]}>{error}</Text> : null}
+      {!isNew ? <Btn label="Delete payment" kind="red" onPress={onDelete} /> : null}
+    </Appear>
+  );
+}
 // ---------- one reminder or event in a list ----------
-function ItemCard({ x, now, notes, onNote, onToggle, onOpen, onFix }) {
+function ItemCard({ x, now, notes, rules, onNote, onToggle, onOpen, onAnswer }) {
   const tied = x.done ? [] : notesFor(notes, x);
   const late = x.type === 'reminder' && !x.done && x.at < now;
   const live = x.type === 'event' && !x.allDay && !x.done && x.at <= now && x.end > now;
   const over = x.type === 'event' && x.end <= now;
+  const asks = x.type === 'reminder' && !x.done && x.at < now + 30 * MIN, plain1 = x.type !== 'routine' && !x.done && !over;
+  const needs = plain1 ? needsOf(rules, x) : '', first1 = plain1 && rulesFor(rules, x, 'step')[0], lead = plain1 && !x.allDay && x.at > now && rulesFor(rules, x, 'early')[0];
+  const hints = [needs && ['bag-handle', 'Bring: ' + needs], first1 && ['footsteps', 'First step: ' + first1.text], lead && ['walk', 'Get ready at ' + hm(x.at - lead.min * MIN)]].filter(Boolean);
   const sub = x.done ? 'Done' : late ? 'Missed, you can still finish it' : x.type === 'event'
     ? [x.allDay ? '' : live ? 'Now, until ' + hm(x.end) : 'Until ' + hm(x.end), x.place].filter(Boolean).join(' · ') : x.type === 'routine' ? 'Morning routine · ' + Math.round((x.end - x.at) / MIN) + ' min · +' + XP.routine + ' XP' : 'Reminder · +' + XP.reminder + ' XP';
   return (
@@ -2556,17 +2933,15 @@ function ItemCard({ x, now, notes, onNote, onToggle, onOpen, onFix }) {
           {x.cal ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: x.cal.color }} /><Text numberOfLines={1} style={[s.dim, { flex: 1 }]}>{x.cal.title}</Text></View> : null}
           {sub || x.repeat ? <Text style={[s.dim, live && { color: C.blue }]}>{x.repeat ? <Ionicons name="repeat" size={13} color={live ? C.blue : C.dim} /> : null}{x.repeat ? ' ' : ''}{sub}</Text> : null}
           {tied.slice(0, 2).map((n) => <Pressable key={n.id} accessibilityRole="button" accessibilityLabel={'Open note ' + noteName(n)} hitSlop={4} onPress={() => onNote(n)} style={s.tied}><Ionicons name="document-text" size={14} color={C.gold} /><Text numberOfLines={2} style={{ flex: 1, color: C.text, fontSize: 14 }}>{noteGist(n)}</Text></Pressable>)}
-          {late ? <View style={s.fixes}>{fixes(x, now).map(([l, how]) => <Chip key={l} label={l} onPress={() => onFix(x, how)} />)}</View> : null}
+          {hints.map(([icon, text]) => <View key={icon} style={s.tied}><Ionicons name={icon} size={14} color={C.gold} /><Text style={{ flex: 1, color: C.text, fontSize: 14 }}>{text}</Text></View>)}
+          {asks ? <View style={[s.fixes, { gap: 4 }]}>{ANSWERS.map(([k, l]) => <Chip key={k} small label={l} onPress={() => onAnswer(x, k)} />)}</View> : null}
         </View>
       </Press>
     </View>
   );
 }
-/** One-tap ways out of a missed reminder. */
-function fixes(x, now) {
-  const eve = new Date(now).setHours(19, 0, 0, 0), t = addDays(now, 1);
-  return [['In 15 min', () => Date.now() + 15 * MIN]].concat(eve > now + 30 * MIN ? [['Tonight', () => eve]] : [], [x.key ? ['Skip today', null] : ['Tomorrow', () => atTimeOf(t, x.at)]]);
-}
+/** The three buttons on every reminder. None of them needs typing. */
+const ANSWERS = [['done', 'Done'], ['later', 'Not now'], ['early', 'Already did it']];
 function DayList({ db, day, now, ...rest }) {
   const list = onDate(db.items, day).sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.at - b.at);
   if (!list.length) return <Appear key={'empty' + day}><Text style={s.empty}>Nothing planned. Tap + or double-tap here to add something.</Text></Appear>;
@@ -2584,7 +2959,7 @@ function moodOf(db, now) {
   const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type !== 'event' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
   return lateOnes(db.items, now).length ? 'worried' : done && !open ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
 }
-function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, ...rest }) {
+function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, onBills, change, ...rest }) {
   const hrs = new Date(now).getHours(), bed = db.routine.length && hrs >= 4 && hrs < 12 && !(db.up.at && sameDay(db.up.at, now)) && (db.alarms.length || db.up.at), alarm = nextAlarms(db, now)[0];
   const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
   const open = today.filter((x) => !x.done && (x.type !== 'event' || x.end > now));
@@ -2593,7 +2968,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
   const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
   const tip = next && notesFor(rest.notes, next)[0];
   const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
-  const mood = moodOf(db, now);
+  const mood = moodOf(db, now), q = sameDay(day, now) ? questionFor(db, now) : null, due = sameDay(day, now) ? dueSoon(db.bills, now) : [];
   const hello = hr < 5 ? 'Still up?' : hr < 12 ? 'Morning!' : hr < 18 ? 'Hey!' : 'Evening!';
   const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.');
   const slipped = (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
@@ -2626,12 +3001,14 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
       {sameDay(day, now) ? (
         <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || <>{say}{next ? <> Up next: <Text style={s.hot}>{next.title}</Text> at {hm(next.at)}.{tip ? <> Your note: “{clip(noteGist(tip), 60)}”</> : null}</> : null}{slipped}</>}</Text></View></View>
       ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
+      {q ? <PandaAsks key={q.kind + (q.k || (q.x || q.b).id)} q={q} db={db} now={now} pal={pal} change={change} /> : null}
       {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
       {sameDay(day, now) && bed ? (
         <View style={[s.card, s.item, { marginBottom: 14 }]}><Ionicons name="sunny" size={24} color={C.gold} />
           <View style={{ flex: 1 }}><Text style={s.itemT}>Morning routine</Text><Text style={s.dim}>{db.routine.length} steps start when you get up</Text></View><Btn label="I’m up" kind="blue" onPress={onUp} /></View>
       ) : null}
       <DayList db={db} day={day} now={now} {...rest} />
+      {due.length ? <><Text style={s.h2}>Payments</Text>{due.map((x) => <PayCard key={x.b.id + x.k} due={x} change={change} onOpen={onBills} />)}</> : null}
       {sameDay(day, now) ? (
         <Press accessibilityLabel="Wake-up alarm" onPress={onWake} style={[s.card, s.item, { marginTop: 6 }]}><Ionicons name="alarm-outline" size={22} color={C.gold} />
           <Text style={[s.body, { flex: 1 }]}>{alarm ? (db.snooze.at === alarm ? 'Rings again at ' : 'Alarm ' + dayLabel(alarm).toLowerCase() + ' at ') + hm(alarm) : 'Set a wake-up alarm'}</Text><Ionicons name="chevron-forward" size={18} color={C.dim} /></Press>
@@ -2640,11 +3017,12 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
   );
 }
 const canShowPhone = () => !!phoneCalendar();
-function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, ...rest }) {
+function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, onBills, change, ...rest }) {
   const d = new Date(day), first = new Date(d.getFullYear(), d.getMonth(), 1), from = monday(first);
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0), weeks = Math.round((monday(last) - from) / (7 * 24 * 60 * MIN)) + 1;
   const offer = !db.set.cal && canShowPhone();
   const span = useMemo(() => expand(db.items, from, addDays(from, weeks * 7)), [db.items, from.getTime(), weeks]);
+  const pays = useMemo(() => db.bills.flatMap((b) => billDates(b, from, addDays(from, weeks * 7).getTime()).filter((t) => !(b.paid && b.paid[dayKey(t)]) && !(b.sub && t < dayStart(now))).map((t) => ({ b, at: t, k: dayKey(t), days: daysTo(t, now) }))), [db.bills, from.getTime(), weeks, dayStart(now).getTime()]), due = pays.filter((p) => sameDay(p.at, day));
   const move = (n) => { const max = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); setDay(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), max)).getTime()); };
   return (
     <>
@@ -2656,12 +3034,12 @@ function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, ...rest }) {
         <View style={{ flexDirection: 'row' }}>{[1, 2, 3, 4, 5, 6, 0].map((i) => <Text key={i} style={s.mw}>{DAY_NAMES[i]}</Text>)}</View>
         {Array.from({ length: weeks }, (_, w) => (
           <View key={w} style={{ flexDirection: 'row' }}>{[0, 1, 2, 3, 4, 5, 6].map((i) => {
-            const x = addDays(from, w * 7 + i), on = sameDay(x, day), list = span.filter((y) => onDay(y, x)).slice(0, 3);
+            const x = addDays(from, w * 7 + i), on = sameDay(x, day), list = span.filter((y) => onDay(y, x)).slice(0, 3), pay = pays.some((p) => sameDay(p.at, x));
             return (
               <Pressable key={i} accessibilityRole="button" accessibilityLabel={x.getDate() + ' ' + MONTHS[x.getMonth()]} accessibilityState={{ selected: on }}
                 onPress={() => { buzz(); setDay(x.getTime()); }} style={[s.md, x.getMonth() !== d.getMonth() && { opacity: 0.35 }]}>
                 <View style={[s.mdN, on && { backgroundColor: C.blue }]}><Text style={[s.mdT, on && { color: C.onBlue }, !on && sameDay(x, now) && { color: C.blue, fontWeight: '700' }]}>{x.getDate()}</Text></View>
-                <View style={s.dots}>{list.map((y) => <View key={y.id} style={[s.dot, { marginTop: 0, backgroundColor: y.cal ? y.cal.color : y.type === 'event' ? C.blue : C.orange }]} />)}</View>
+                <View style={s.dots}>{list.map((y) => <View key={y.id} style={[s.dot, { marginTop: 0, backgroundColor: y.cal ? y.cal.color : y.type === 'event' ? C.blue : C.orange }]} />)}{pay ? <View style={[s.dot, { marginTop: 0, borderRadius: 1, backgroundColor: C.gold }]} /> : null}</View>
               </Pressable>
             );
           })}</View>
@@ -2672,7 +3050,8 @@ function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, ...rest }) {
           <View style={{ flex: 1 }}><Text style={s.itemT}>Show my iPhone calendar</Text><Text style={s.dim}>See its events here too, Google ones included</Text></View><Ionicons name="chevron-forward" size={18} color={C.dim} /></Press>
       ) : null}
       <Text style={s.h2}>{dayLabel(day)}</Text>
-      <DayList db={db} day={day} now={now} {...rest} />
+      {due.map((x) => <PayCard key={x.b.id + x.k} due={x} change={change} onOpen={onBills} />)}
+      {due.length && !onDate(db.items, day).length ? null : <DayList db={db} day={day} now={now} {...rest} />}
     </>
   );
 }
@@ -2754,7 +3133,7 @@ function Focus({ db, now, start, change, end }) {
 
 // ---------- the app ----------
 const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, textOk: false, device: '', cal: false, calOff: [], lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
-const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {}, folders: [['school', 'School'], ['home', 'Home'], ['ideas', 'Ideas']].map(([id, name]) => ({ id, name })),
+const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {}, learn: LEARN, bills: [], folders: [['school', 'School'], ['home', 'Home'], ['ideas', 'Ideas']].map(([id, name]) => ({ id, name })),
   routine: [['Drink a glass of water', 2], ['Wash up and brush teeth', 10], ['Get dressed', 10], ['Have breakfast', 15]].map(([title, min], i) => ({ id: 'r' + i, title, min })) };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -2789,7 +3168,7 @@ function Main() {
 
   function load() {
     setBroken(false);
-    AsyncStorage.getItem(KEY).then((t) => { const d = t ? JSON.parse(t) : {}; setDb({ ...EMPTY, ...d, set: { ...SET, ...d.set } }); }).catch(() => setBroken(true));
+    AsyncStorage.getItem(KEY).then((t) => { const d = t ? JSON.parse(t) : {}; const learn = { ...LEARN, ...d.learn }; setDb({ ...EMPTY, ...d, set: { ...SET, ...d.set }, learn: { ...learn, since: learn.since || Date.now() } }); }).catch(() => setBroken(true));
   }
   useEffect(load, []);
   useEffect(() => {
@@ -2797,7 +3176,7 @@ function Main() {
     const a = AccessibilityInfo.addEventListener('reduceMotionChanged', (on) => { still = on; });
     return () => a.remove();
   }, []);
-  // Done and "In 15 min" pressed on a notification, also when that press is what started the app
+  // A button pressed on a notification, also when that press is what started the app
   const calOn = !!(db && db.set.cal), month = new Date(new Date(day).getFullYear(), new Date(day).getMonth(), 1).getTime();
   useEffect(() => {
     if (!calOn) { reading.current += 1; setPhoneCal((p) => ({ ...p, events: [], calendars: [] })); return; }
@@ -2811,6 +3190,8 @@ function Main() {
   }, [calOn, month, calLook]);
   // everything on screen comes from `all`; only `db` is saved
   const all = useMemo(() => (db ? { ...db, items: [...db.items, ...phoneItems(db, phoneCal.events)] } : null), [db, phoneCal.events]);
+  const latestAll = useRef([]);
+  latestAll.current = all ? all.items : [];
   const ready = !!db, answered = useRef(''), acts = useRef({});
   useEffect(() => {
     if (!NATIVE || !ready) return undefined;
@@ -2823,7 +3204,9 @@ function Main() {
       if (data.wake) { if (r.actionIdentifier === 'up') acts.current.up(); else if (r.actionIdentifier === 'nap') acts.current.nap(); else setNow(Date.now()); return; }
       setDb((d) => {
         if (isDone(d.items, id)) return d;
-        if (r.actionIdentifier === 'done') return { ...d, xp: d.xp + XP[(d.items.find((x) => x.id === id.split('@')[0]) || { type: 'reminder' }).type], items: setDone(d.items, id, true) };
+        if (r.actionIdentifier === 'later') return notNow(d, id, Date.now(), latestAll.current).db;
+        const x = findItem(d.items, id), learn = r.actionIdentifier === 'done' || r.actionIdentifier === 'early' ? learnTap(d, x, r.actionIdentifier, Date.now()) : d.learn;
+        if (r.actionIdentifier === 'done' || r.actionIdentifier === 'early') return { ...d, learn, xp: d.xp + XP[(d.items.find((x) => x.id === id.split('@')[0]) || { type: 'reminder' }).type], items: setDone(d.items, id, true) };
         return r.actionIdentifier === 'snooze' ? { ...d, items: moveTo(d.items, id, Date.now() + 15 * MIN) } : d;
       });
       setNow(Date.now());
@@ -2930,6 +3313,7 @@ function Main() {
     if (type === 'note') return setSheet({ note: { folder: tab === 'notes' ? folder : '' } });
     if (type === 'say') return setSheet({ say: true });
     if (type === 'wake') return setSheet({ wake: true });
+    if (type === 'bill') return setSheet({ bills: {} });
     if (type === 'photo') return setSheet({ photo: true });
     const hour = quickTimes()[0][1], h = new Date(hour);
     const other = !sameDay(day, Date.now()) && day > Date.now() && tab !== 'focus';
@@ -2963,7 +3347,7 @@ function Main() {
     setToast({ text: 'Added ' + list.length, undo: () => { smooth(); setDb((d) => ({ ...d, items: d.items.filter((x) => !ids.includes(x.id)), notes: d.notes.filter((x) => !ids.includes(x.id)) })); } });
     if (items.some((x) => !x.allDay)) askToNotify().then((ok) => { if (ok) setDb((d) => ({ ...d })); }).catch(() => {});
   }
-  function finish(id, done, pts) {
+  function finish(id, done, pts, how = 'done') {
     if (done && NATIVE) Notifications.dismissNotificationAsync(id).catch(() => {});
     if (isPhone(id)) {
       setDb((d) => {
@@ -2974,27 +3358,42 @@ function Main() {
       });
       return;
     }
-    setDb((d) => (isDone(d.items, id) === done ? d : { ...d, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: setDone(d.items, id, done) }));
+    setDb((d) => {
+      const x = findItem(d.items, id), had = x && d.learn.early[id.split('@')[0]];
+      if (!x || isDone(d.items, id) === done) return d;
+      const learn = done ? learnTap(d, x, how, Date.now()) : had ? { ...d.learn, early: { ...d.learn.early, [id.split('@')[0]]: { ...had, n: had.n - 1 } } } : d.learn;
+      return { ...d, learn, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: setDone(d.items, id, done) };
+    });
   }
   const putBack = (id) => { const old = db.items.find((y) => y.id === id.split('@')[0]); return () => { smooth(); setDb((d) => ({ ...d, items: put(d.items, old) })); }; };
-  function fix(x, how) {
-    const at = how && how(), undo = putBack(x.id);
+  /** Puts back what a tap changed, what the panda learned from it included. */
+  const undoTo = () => { const { items, learn, bills, xp, calDone } = db; return () => { buzz(); smooth(); setDb((d) => ({ ...d, items, learn, bills, xp, calDone })); }; };
+  function change(fn, words) {
+    const undo = undoTo();
+    setNow(Date.now());
+    setDb(fn);
+    if (words) setToast({ text: words, undo });
+  }
+  function answerTo(x, how) {
+    if (how !== 'later') { toggle(x, how); return; }
+    const t = Date.now(), undo = undoTo(), put1 = notNow(db, x.id, t, all.items);
     smooth();
     if (NATIVE) Notifications.dismissNotificationAsync(x.id).catch(() => {});
-    setNow(Date.now());
-    setDb((d) => ({ ...d, items: how ? moveTo(d.items, x.id, at) : skipDay(d.items, x.id) }));
+    setNow(t);
+    setDb((d) => notNow(d, x.id, t, all.items).db);
     react('nod');
-    setToast({ text: how ? 'Moved to ' + dayLabel(at).toLowerCase() + ' ' + hm(at) : 'Skipped today', undo });
+    setToast({ text: put1.at ? 'I will ask again ' + (sameDay(put1.at, t) ? '' : dayLabel(put1.at).toLowerCase() + ' ') + 'at ' + hm(put1.at) + (put1.why ? ', ' + clip(put1.why, 44) : '') : 'Left for today. I will ask again next time', undo });
   }
-  function toggle(x) {
-    const done = !x.done, pts = XP[x.type];
+  function toggle(x, how) {
+    const done = !x.done, pts = XP[x.type], undo = undoTo(), t = Date.now(); // ticked well before its time: done without the reminder
+    const way = how || (x.type === 'reminder' && x.at - t > 5 * MIN ? 'early' : 'done');
     if (done) { cheer(); setFly({ key: Date.now(), text: '+' + pts + ' XP' }); } else buzz();
     const left = onDate(all.items, Date.now()).filter((y) => !y.done && y.id !== x.id).length;
     react(!done ? 'shake' : left ? 'hop' : 'party', !done ? '' : left ? 'Yes! ' + left + ' to go.' : 'All done for today! I am so proud.');
     smooth();
     setNow(Date.now());
-    finish(x.id, done, pts);
-    setToast(done ? { text: 'Done, +' + pts + ' XP', undo: () => toggle({ ...x, done: true }) } : null);
+    finish(x.id, done, pts, way);
+    setToast(done ? { text: 'Done, +' + pts + ' XP', undo } : null);
   }
   function remove(kind, x) {
     setDb((d) => ({ ...d, [kind]: d[kind].filter((y) => y.id !== x.id) }));
@@ -3055,10 +3454,11 @@ function Main() {
     setToast({ text: done ? 'Nice work' + (pts ? ', +' + pts + ' XP' : '') : 'Stopped. Pick what is next.' });
   }
 
+  const addFix = (q, words) => { cheer(); react('nod'); change((d) => addRule(d, q), words); };
   const tabW = (width - 36) / TABS.length;
   const pal = { mood: moodOf(all, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
   const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
-  const list = { notes: db.notes, onNote: openNote, onToggle: toggle, onFix: fix, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
+  const list = { notes: db.notes, onNote: openNote, rules: db.learn.rules, change, onBills: () => { buzz(); setSheet({ bills: true }); }, onToggle: (x) => toggle(x), onAnswer: answerTo, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
@@ -3082,8 +3482,8 @@ function Main() {
       </Animated.ScrollView>
       {menu ? <Pressable accessibilityLabel="Close menu" style={[StyleSheet.absoluteFill, { backgroundColor: '#000000a0' }]} onPress={() => setMenu(false)} /> : null}
       {menu ? (
-        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['photo', 'Show the panda', 'camera-outline'], ['say', 'Say it', 'mic-outline'], ['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline'], ['wake', 'Wake-up alarm', 'sunny-outline']].map(([k, l, i], n) => (
-          <Appear key={k} i={5 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
+        <View style={[s.menu, { bottom: inset.bottom + 160 }]}>{[['photo', 'Show the panda', 'camera-outline'], ['say', 'Say it', 'mic-outline'], ['event', 'Event', 'calendar-outline'], ['reminder', 'Reminder', 'alarm-outline'], ['note', 'Note', 'document-text-outline'], ['bill', 'Bill or subscription', 'card-outline'], ['wake', 'Wake-up alarm', 'sunny-outline']].map(([k, l, i], n) => (
+          <Appear key={k} i={6 - n}><Press onPress={() => add(k)} style={s.menuB}><Ionicons name={i} size={20} color={C.blue} /><Text style={s.itemT}>{l}</Text></Press></Appear>
         ))}</View>
       ) : null}
       {held ? <Pressable accessibilityRole="button" accessibilityLabel="Close options" style={[StyleSheet.absoluteFill, { backgroundColor: '#00000080' }]} onPress={() => setHeld(null)} /> : null}
@@ -3107,17 +3507,19 @@ function Main() {
           <Ionicons name={i} size={23} color={tab === k ? C.blue : C.text} /><Text style={[s.tabT, tab === k && { color: C.blue }]}>{l}</Text>
         </Pressable>
       ))}</View>
-      {sheet && sheet.item ? <ItemSheet item={sheet.item} notes={db.notes} onNote={openNote} onClose={() => setSheet(null)} onSave={saveItem} onDelete={removeItem} /> : null}
+      {sheet && sheet.item ? <ItemSheet item={sheet.item} notes={db.notes} onNote={openNote} onAnswer={answerTo} onRule={addFix} onClose={() => setSheet(null)} onSave={saveItem} onDelete={removeItem} /> : null}
       {sheet && sheet.note ? <NoteSheet note={sheet.note} db={all} now={now} pal={pal} onKeep={keepNote} onPlan={addPlans} onUnplan={dropPlans} onSet={setOption} onFolder={(f) => setDb((d) => ({ ...d, folders: [...d.folders, f] }))}
         onClose={(made) => { setSheet(null); if (made) { react('nod', 'Noted!'); if (!sheet.note.on) go('notes'); } }} onDelete={(n, quietly) => { if (quietly) setDb((d) => ({ ...d, notes: d.notes.filter((x) => x.id !== n.id) })); else remove('notes', n); }} /> : null}
       {sheet && sheet.folders ? <FoldersSheet folders={db.folders} notes={db.notes} onClose={() => setSheet(null)} onChange={setFolders} /> : null}
       {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
       {alarmNow ? <WakeScreen db={all} now={now} look={theme} pal={pal} onUp={iAmUp} onSnooze={nap} /> : null}
       {sheet && sheet.wake ? <WakeSheet db={db} now={now} onChange={putDb} onClose={() => setSheet(null)} onTest={() => { const t = Date.now(); setDb((d) => ({ ...d, snooze: { at: t + MIN, set: t, test: true } })); setToast({ text: 'Rings at ' + hm(t + MIN) + '. Lock your iPhone to try it.' }); }} /> : null}
-      {sheet && sheet.event ? <PhoneEventSheet x={sheet.event} notes={db.notes} onNote={openNote} onClose={() => setSheet(null)} onHide={(c) => { setOption({ calOff: [...db.set.calOff, c.id] }); setToast({ text: '“' + c.title + '” is hidden', undo: () => setDb((d) => ({ ...d, set: { ...d.set, calOff: d.set.calOff.filter((k) => k !== c.id) } })) }); }} /> : null}
+      {sheet && sheet.event ? <PhoneEventSheet x={sheet.event} onRule={addFix} notes={db.notes} onNote={openNote} onClose={() => setSheet(null)} onHide={(c) => { setOption({ calOff: [...db.set.calOff, c.id] }); setToast({ text: '“' + c.title + '” is hidden', undo: () => setDb((d) => ({ ...d, set: { ...d.set, calOff: d.set.calOff.filter((k) => k !== c.id) } })) }); }} /> : null}
       {sheet && sheet.photo ? <PhotoSheet set={db.set} items={all.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
+      {sheet && sheet.knows ? <KnowsSheet db={db} change={change} onClose={() => setSheet(null)} /> : null}
+      {sheet && sheet.bills ? <BillsSheet db={db} now={now} start={sheet.bills === true ? null : sheet.bills} change={change} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.wardrobe ? <WardrobeSheet set={db.set} xp={db.xp} mood={pal.mood} now={now} onChange={setOption} onClose={() => setSheet(null)} /> : null}
-      {sheet && sheet.options ? <OptionsSheet set={db.set} phone={phoneCal} onCalendar={showCalendar} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb(EMPTY); sweepFiles([], true); setToast({ text: 'Everything was erased.' }); }} /> : null}
+      {sheet && sheet.options ? <OptionsSheet set={db.set} bills={db.bills} onOpen={setSheet} phone={phoneCal} onCalendar={showCalendar} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb({ ...EMPTY, learn: { ...LEARN, since: Date.now() } }); sweepFiles([], true); setToast({ text: 'Everything was erased.' }); }} /> : null}
     </View>
   );
 }
