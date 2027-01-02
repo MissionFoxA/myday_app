@@ -12,7 +12,7 @@ import * as Notifications from 'expo-notifications';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AccessibilityInfo, ActivityIndicator, Alert, Animated, AppState, Easing, Image, Keyboard, KeyboardAvoidingView, LayoutAnimation, Linking, Modal,
-  PanResponder, Platform, Pressable, ScrollView, StatusBar, StyleSheet, Switch, Text, TextInput, useColorScheme, useWindowDimensions, View,
+  PanResponder, Platform, Pressable, ScrollView, Share, StatusBar, StyleSheet, Switch, Text, TextInput, useColorScheme, useWindowDimensions, View,
 } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path, SvgXml } from 'react-native-svg';
@@ -978,7 +978,7 @@ function alarmsFor(db, now) {
     const at = x.type === 'event' ? x.at - db.set.lead * MIN : x.at, tied = notesFor(db.notes, x)[0];
     if (at > now) out.push({ id: x.id, at, kind: x.type, title: x.title, body: (x.type === 'event' ? 'Starts at ' + hm(x.at) : x.type === 'routine' ? 'Next in your morning routine · ' + Math.round((x.end - x.at) / MIN) + ' min' : 'Reminder · ' + hm(x.at)) + (needs ? '\nBring: ' + needs : '') + (first1 ? '\nFirst step: ' + first1.text : '') + (tied ? '\nYour note: ' + noteGist(tied) : '') });
   });
-  out.push(...billRings(db, now));
+  out.push(...billRings(db, now), ...moodRings(db, now));
   const f = db.focus;
   if (f && f.limit && !f.pausedAt) {
     const at = f.startedAt + f.pausedMs + f.limit;
@@ -1009,6 +1009,7 @@ if (NATIVE) {
     { identifier: 'later', buttonTitle: 'Not now', options: { opensAppToForeground: false } },
     { identifier: 'early', buttonTitle: 'Already did it', options: { opensAppToForeground: false } },
   ]).catch(() => {});
+  Notifications.setNotificationCategoryAsync('mood', [[4, 'Good'], [3, 'Okay'], [2, 'Bad']].map(([m, buttonTitle]) => ({ identifier: 'mood' + m, buttonTitle, options: { opensAppToForeground: false } }))).catch(() => {});
   Notifications.setNotificationCategoryAsync('routine', [
     { identifier: 'done', buttonTitle: 'Done', options: { opensAppToForeground: false } },
     { identifier: 'snooze', buttonTitle: 'In 15 min', options: { opensAppToForeground: false } },
@@ -1639,7 +1640,7 @@ function CalendarOptions({ set, phone, onAllow, onChange }) {
             <Switch accessibilityLabel={'Show ' + c.title} value={on} trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ calOff: on ? [...set.calOff, c.id] : set.calOff.filter((x) => x !== c.id) })} /></View>
         );
       }) : null}
-      <Text style={s.hint}>My day only looks at these events. It does not change them, save them or send them anywhere. A Google calendar shows up too if it is added in the iPhone’s Settings.</Text>
+      <Text style={s.hint}>My day only looks at these events. It does not change them or send them anywhere, and keeps only how many there were, for your year. A Google calendar shows up too if it is added in the iPhone’s Settings.</Text>
     </>
   );
 }
@@ -2489,7 +2490,7 @@ function WardrobeSheet({ set, xp, mood, now, onChange, onClose }) {
 }
 const LEADS = [[0, 'At the time'], [5, '5 min'], [10, '10 min'], [30, '30 min'], [60, '1 h']];
 const Door = ({ icon, label, sub, onPress }) => <Press accessibilityLabel={label} onPress={onPress} style={[s.card, s.item, { backgroundColor: C.raise, marginBottom: 8 }]}><Ionicons name={icon} size={20} color={C.gold} /><View style={{ flex: 1 }}><Text style={s.itemT}>{label}</Text>{sub ? <Text style={s.dim}>{sub}</Text> : null}</View><Ionicons name="chevron-forward" size={18} color={C.dim} /></Press>;
-function OptionsSheet({ set, bills, phone, onOpen, onCalendar, onChange, onClose, onErase }) {
+function OptionsSheet({ set, db, onRestore, bills, phone, onOpen, onCalendar, onChange, onClose, onErase }) {
   const [allowed, setAllowed] = useState(null);
   const [msg, setMsg] = useState('');
   const look = () => { if (NATIVE) Notifications.getPermissionsAsync().then((p) => setAllowed(p.granted)).catch(() => {}); };
@@ -2513,6 +2514,7 @@ function OptionsSheet({ set, bills, phone, onOpen, onCalendar, onChange, onClose
     <Sheet title="Options" left="Close" onClose={onClose}>{(out) => <>
       <Door icon="card-outline" label="Bills and subscriptions" sub={totals(bills).length ? totalWord(bills) + ' a month' : ''} onPress={() => out(() => onOpen({ bills: true }))} />
       <Door icon="bulb-outline" label="What the panda knows" onPress={() => out(() => onOpen({ knows: true }))} />
+      <Door icon="color-palette-outline" label="How your days were" onPress={() => out(() => onOpen({ month: Date.now() }))} />
       <Text style={s.sec}>Your name</Text>
       <TextInput style={[s.input, { fontSize: 17 }]} value={set.name} onChangeText={(name) => onChange({ name })} placeholder="For the greeting" placeholderTextColor={C.dim} keyboardAppearance={C.dark ? 'dark' : 'light'} maxLength={30} autoCorrect={false} />
       <Text style={s.sec}>Look</Text>
@@ -2532,6 +2534,7 @@ function OptionsSheet({ set, bills, phone, onOpen, onCalendar, onChange, onClose
       {allowed === false ? <View style={{ marginBottom: 10 }}><Btn label="Turn on notifications" kind="blue" onPress={turnOn} /></View> : null}
       {daily('brief', 'Morning briefing')}
       {daily('wrap', 'Evening wrap-up')}
+      {daily('mood', 'Ask how my day was')}
       <Btn label="Send a test" onPress={test} />
       {msg ? <Text style={[s.hint, { marginTop: 10, marginBottom: 0 }]}>{msg}</Text> : null}
       <Text style={s.sec}>iPhone calendar</Text>
@@ -2544,7 +2547,8 @@ function OptionsSheet({ set, bills, phone, onOpen, onCalendar, onChange, onClose
       <Text style={s.hint}>Everything is stored only on this device.{set.photoOk ? ' Photos you show the panda are sent to be read, and My day’s server does not keep them.' : ''}{set.textOk ? ' Notes you ask the panda to tidy are sent to be sorted, and are not kept there either.' : ''}</Text>
       {set.textOk ? <Row label="Allow tidying notes"><Switch accessibilityLabel="Allow tidying notes" value trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ textOk: false })} /></Row> : null}
       {set.photoOk ? <Row label="Allow photo reading"><Switch accessibilityLabel="Allow photo reading" value trackColor={{ true: C.green, false: C.track }} onValueChange={() => onChange({ photoOk: false })} /></Row> : null}
-      <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes, payments and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
+      <CopyPart db={db} onRestore={(d) => out(() => onRestore(d))} />
+      <Btn label="Erase everything" kind="red" onPress={() => Alert.alert('Erase everything?', 'This deletes all reminders, events, notes, payments, your days and XP on this device. It cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Erase', style: 'destructive', onPress: () => out(onErase) }])} />
     </>}</Sheet>
   );
 }
@@ -2642,7 +2646,7 @@ function notNow(d, id, now, items) {
   const gone = (x.repeat === 'daily' || x.repeat === 'weekdays') && k !== dayKey(now);
   const best = gone ? null : betterTime(learn.taps, x.title, now, items.filter((y) => y.id !== id && y.id !== base), n, until);
   const put = (list) => list.map((y) => (y.id === base ? { ...y, put: { ...(k ? { [k]: n + 1 } : { _: n + 1 }) } } : y));
-  return { db: { ...d, learn, items: put(best ? moveTo(d.items, id, best.at) : skipDay(d.items, id)) }, at: best ? best.at : 0, why: best ? best.why : '', x };
+  return { db: { ...addTo(d, now, { p: 1 }), learn, items: put(best ? moveTo(d.items, id, best.at) : skipDay(d.items, id)) }, at: best ? best.at : 0, why: best ? best.why : '', x };
 }
 
 // ---------- the one question a day ----------
@@ -2713,7 +2717,7 @@ function PandaAsks({ q, db, now, pal, change }) {
   const finish = (fn, words) => { cheer(); smooth(); change((d) => settle(fn ? fn(d) : d, Date.now(), q.k), words); };
   const pick = (k) => {
     buzz();
-    if (k === 'did') finish((d) => { const left = q.ids.filter((id) => !isDone(d.items, id)); return { ...d, xp: d.xp + left.length * XP.reminder, items: left.reduce((l, id) => setDone(l, id, true), d.items) }; }, 'Ticked. Well done!');
+    if (k === 'did') finish((d) => { const left = q.ids.filter((id) => !isDone(d.items, id)); return { ...left.reduce((l, id) => countTick(l, findItem(d.items, id)), d), xp: d.xp + left.length * XP.reminder, items: left.reduce((l, id) => setDone(l, id, true), d.items) }; }, 'Ticked. Well done!');
     else if (k === 'changed') finish(null, 'No problem.');
     else { smooth(); setStep(k); }
   };
@@ -2744,15 +2748,15 @@ function PandaAsks({ q, db, now, pal, change }) {
 }
 /** What waits in the mail: the question of the day, payments that are close and news. `key` is how the red dot knows what was seen. */
 function mailOf(db, now) {
-  const q = questionFor(db, now), due = dueSoon(db.bills, now), name = q && q.kind + (q.k || (q.x || q.b).id);
-  return { q, name, due, keys: [...(q ? ['q' + name + db.learn.answered] : []), ...due.map((p) => 'p' + p.b.id + p.k + (p.days < 0 ? 'late' : '')), ...db.mail.log.filter((l) => l.fresh).map((l) => 'n' + l.id)] };
+  const q = questionFor(db, now), due = dueSoon(db.bills, now), news = newsOf(db, now), name = q && q.kind + (q.k || (q.x || q.b).id);
+  return { q, name, due, news, keys: [...news.map((n) => n.key), ...(q ? ['q' + name + db.learn.answered] : []), ...due.map((p) => 'p' + p.b.id + p.k + (p.days < 0 ? 'late' : '')), ...db.mail.log.filter((l) => l.fresh).map((l) => 'n' + l.id)] };
 }
 const logged = (d, text, more) => ({ ...d, mail: { ...d.mail, log: [{ id: newId(), at: Date.now(), text, ...more }, ...d.mail.log].slice(0, 20) } });
 function MailButton({ db, now, onPress }) {
   const mail = useMemo(() => mailOf(db, now), [db, now]), fresh = mail.keys.some((k) => !db.mail.seen.includes(k));
   return <Press accessibilityLabel={fresh ? 'Mail, something new' : 'Mail'} onPress={onPress} style={s.round}><Ionicons name="mail-outline" size={21} color={C.blue} />{fresh ? <View style={{ position: 'absolute', top: 8, right: 8, width: 11, height: 11, borderRadius: 6, backgroundColor: '#ff3b30', borderWidth: 1.5, borderColor: C.card }} /> : null}</Press>;
 }
-function MailSheet({ db, now, pal, change, onSeen, onBills, onClose }) {
+function MailSheet({ db, now, pal, change, onSeen, onBills, onOpen, onClose }) {
   const mail = mailOf(db, now), [undo, setUndo] = useState(null), { log } = db.mail;
   useEffect(() => { if (mail.keys.some((k) => !db.mail.seen.includes(k))) onSeen(mail.keys); }, [mail.keys.join()]);
   const answer = (fn, words) => { const back = change((d) => (words ? logged(fn(d), (mail.q.kind === 'late' ? mail.q.b.name : mail.q.x.title) + ': ' + words) : fn(d)), words); setUndo(() => back); };
@@ -2760,10 +2764,11 @@ function MailSheet({ db, now, pal, change, onSeen, onBills, onClose }) {
     <Sheet title="Mail" left="Close" onClose={onClose}>{(out) => <>
       {mail.q ? <PandaAsks key={mail.name} q={mail.q} db={db} now={now} pal={pal} change={answer} /> : null}
       {undo && !mail.q ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 }}><Text style={s.body}>{log[0] && now - log[0].at < 2 * MIN ? 'Got it.' : 'I will ask another day.'}</Text><Pressable accessibilityRole="button" hitSlop={12} onPress={() => { undo(); setUndo(null); }}><Text style={[s.link, { fontWeight: '700' }]}>Undo</Text></Pressable></View> : null}
+      {mail.news.map((n) => <Door key={n.key} icon={n.icon} label={n.title} onPress={() => out(() => onOpen(n.sheet))} />)}
       {mail.due.map((p) => <Door key={p.b.id + p.k} icon="card-outline" label={p.b.name + ', ' + money(p.b.cost, p.b.cur)} sub={(p.b.trial && p.k === dayKey(p.b.at) ? 'Free trial ends ' + dayWord(p.days).toLowerCase() : dayWord(p.days))} onPress={() => out(onBills)} />)}
       {log.length ? <Text style={s.sec}>Earlier</Text> : null}
       {log.map((l) => <View key={l.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 8 }}><Ionicons name={l.icon || 'checkmark-circle-outline'} size={18} color={C.gold} /><Text style={[s.body, { flex: 1 }]}>{l.text}</Text><Text style={s.dim}>{dayLabel(l.at)}</Text></View>)}
-      {!mail.q && !undo && !mail.due.length && !log.length ? <View style={{ alignItems: 'center', paddingVertical: 24 }}><Panda label="Panda resting" size={72} mood="happy" skin={pal.skin} wear={pal.wear} /><Text style={[s.dim, { marginTop: 14, textAlign: 'center' }]}>No mail. I write to you here when I notice something.</Text></View> : null}
+      {!mail.q && !undo && !mail.news.length && !mail.due.length && !log.length ? <View style={{ alignItems: 'center', paddingVertical: 24 }}><Panda label="Panda resting" size={72} mood="happy" skin={pal.skin} wear={pal.wear} /><Text style={[s.dim, { marginTop: 14, textAlign: 'center' }]}>No mail. I write to you here when I notice something.</Text></View> : null}
     </>}</Sheet>
   );
 }
@@ -2930,6 +2935,279 @@ function BillForm({ bill, last, saver, onDelete, change }) {
     </Appear>
   );
 }
+// ---------- what is kept of every day, for the month and the year ----------
+// days: { '2027-1-12': { m: how it was 1-5 (0 = skipped), t: a line about it, r: reminders, s: routine steps, e: events, h: minutes of events, f: focus minutes, p: put off, u: minute of getting up } }
+// years: { 2027: { hours: [24], top: { topic: { t: title, n, k: 'r' or 'e' } } } } . Kept apart from the items, so deleting one later changes nothing.
+const MOODS = [['', ''], ['Awful', '#3f6fe0'], ['Bad', '#8fb4f2'], ['Okay', '#d9cfbb'], ['Good', '#f3c56b'], ['Great', '#ef8f4e']];
+const moodInk = (m) => (m === 1 ? '#ffffff' : '#1c2340');
+function addTo(d, t, p) {
+  const k = dayKey(t), x = { ...((d.days || {})[k] || {}) };
+  Object.keys(p).forEach((f) => { x[f] = Math.max(0, (x[f] || 0) + p[f]); });
+  return { ...d, days: { ...d.days, [k]: x } };
+}
+function addTop(d, t, title, kind, n, hour) {
+  const y = new Date(t).getFullYear(), was = (d.years || {})[y] || { hours: Array(24).fill(0), top: {} }, k = kind + ':' + topicOf(title), old = was.top[k] || { t: title.trim(), n: 0, k: kind };
+  let top = { ...was.top, [k]: { ...old, n: Math.max(0, old.n + n) } };
+  if (Object.keys(top).length > 400) top = Object.fromEntries(Object.entries(top).sort((a, b) => b[1].n - a[1].n).slice(0, 300));
+  return { ...d, years: { ...d.years, [y]: { hours: hour === undefined ? was.hours : was.hours.map((v, i) => (i === hour ? Math.max(0, v + n) : v)), top } } };
+}
+/** Counts a tick, or takes one back with n = -1. Events are counted when their day is over, ticked or not. */
+function countTick(d, x, n = 1, t = Date.now()) {
+  if (!x || x.type === 'event') return d;
+  return x.type === 'routine' ? addTo(d, t, { s: n }) : addTop(addTo(d, t, { r: n }), t, x.title, 'r', n, new Date(t).getHours());
+}
+/** Events of one day. All-day ones from the iPhone are mostly holidays and name days, so they are left out. */
+const eventsOn = (items, day) => expand(items, day, addDays(day, 1)).filter((x) => x.type === 'event' && sameDay(x.at, day) && !(x.cal && x.allDay));
+const eventMins = (l) => l.reduce((n, x) => n + (x.allDay ? 0 : Math.min(16 * 60, Math.max(0, Math.round((x.end - x.at) / MIN)))), 0);
+/** Writes down the events of every day that is over. The very first time it also counts what was ticked this year. */
+function tally(d, items, now) {
+  const today = dayStart(now).getTime(), first = new Date(new Date(now).getFullYear(), 0, 1).getTime();
+  if (d.tally >= today) return d;
+  let out = { ...d, tally: today };
+  if (!d.tally) {
+    d.items.filter((x) => x.type !== 'event').forEach((x) => {
+      const times = x.repeat ? Object.keys(x.doneOn || {}).filter((k) => x.doneOn[k]).map((k) => atTimeOf(keyDay(k), x.at)) : x.done ? [x.at] : [];
+      times.filter((t) => t >= first && t < addDays(now, 1).getTime()).forEach((t) => { out = countTick(out, x, 1, t); });
+    });
+  }
+  for (let day = new Date(d.tally || first); day.getTime() < today; day = addDays(day, 1)) {
+    const l = eventsOn(items, day);
+    if (l.length) out = addTo(out, day, { e: l.length, h: eventMins(l) });
+    l.filter((x) => !x.cal).forEach((x) => { out = addTop(out, day, x.title, 'e', 1); }); // the names of iPhone events are never saved
+  }
+  return out;
+}
+const setMood = (d, k, p) => ({ ...d, days: { ...d.days, [k]: { ...((d.days || {})[k] || {}), ...p } } });
+/** The day to ask about now: today in the evening, yesterday until noon when it was missed. */
+function dayToAsk(db, now) {
+  if (!db.set.mood) return null;
+  const m = minuteOf(now), eve = m >= db.set.moodAt, t = eve ? dayStart(now) : m < 720 ? addDays(now, -1) : null;
+  if (!t || (!eve && t < dayStart(db.learn.since))) return null;
+  const k = dayKey(t);
+  return db.days[k] && db.days[k].m !== undefined ? null : { k, ask: eve || m < 240 ? 'How was your day?' : 'How was yesterday?' };
+}
+const moodOn = (db, t) => (db.days[dayKey(t)] || {}).m || 0;
+const mean = (l) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : 0);
+/** The weeks of a month, Monday first, each with how it was on average. */
+function weeksOf(db, t) {
+  const d = new Date(t), first = new Date(d.getFullYear(), d.getMonth(), 1), last = new Date(d.getFullYear(), d.getMonth() + 1, 0), out = [];
+  for (let w = monday(first); w <= last; w = addDays(w, 7)) {
+    const list = [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(w, i)), rated = list.filter((x) => x.getMonth() === d.getMonth()).map((x) => moodOn(db, x)).filter(Boolean);
+    out.push({ at: w, list, n: rated.length, avg: mean(rated) });
+  }
+  return out;
+}
+/** What the month looked like, in a sentence. */
+function monthWords(db, t) {
+  const d = new Date(t), all = Array.from({ length: lastOf(d) }, (_, i) => moodOn(db, new Date(d.getFullYear(), d.getMonth(), i + 1))).filter(Boolean);
+  if (!all.length) return 'Tap a day to say how it was.';
+  const good = all.filter((m) => m > 3).length, bad = all.filter((m) => m < 3).length, full = weeksOf(db, t).filter((w) => w.n > 2).sort((a, b) => b.avg - a.avg), name = (w) => 'the week of ' + (w.at.getMonth() === d.getMonth() ? w.at.getDate() : 1) + ' ' + MONTHS[d.getMonth()].slice(0, 3);
+  const count = (n, w) => n + ' ' + w + (n === 1 ? ' day' : ' days');
+  return count(good, 'good') + ', ' + count(all.length - good - bad, 'okay') + ' and ' + count(bad, 'bad') + '.' + (full.length > 1 && full[0].avg - full[full.length - 1].avg > 0.5 ? ' Best was ' + name(full[0]) + ', hardest ' + name(full[full.length - 1]) + '.' : '');
+}
+/** Everything the year show needs. Today's events count from the moment they start. */
+function yearOf(db, y, now) {
+  const r = { y, r: 0, s: 0, e: 0, h: 0, f: 0, p: 0, active: 0, moods: [], months: Array.from({ length: 12 }, () => []), week: Array.from({ length: 7 }, () => []), streak: 0, best: null, up: null, longFocus: null };
+  const live = new Date(now).getFullYear() === y && db.tally >= dayStart(now).getTime() ? eventsOn(db.items, now).filter((x) => x.at <= now) : [];
+  let run = 0;
+  for (let t = new Date(y, 0, 1); t.getFullYear() === y && t <= now; t = addDays(t, 1)) {
+    const k = dayKey(t), x = { ...(db.days[k] || {}) };
+    if (live.length && sameDay(t, now)) { x.e = live.length; x.h = eventMins(live); }
+    ['r', 's', 'e', 'h', 'f', 'p'].forEach((f) => { r[f] += x[f] || 0; });
+    const done = (x.r || 0) + (x.s || 0), sum = done + (x.e || 0);
+    run = done ? run + 1 : sameDay(t, now) ? run : 0;
+    r.streak = Math.max(r.streak, run);
+    if (sum || x.f || x.m) r.active += 1;
+    if (sum && (!r.best || sum > r.best.n)) r.best = { t, n: sum };
+    if (x.f && (!r.longFocus || x.f > r.longFocus.n)) r.longFocus = { t, n: x.f };
+    if (x.u && x.u > 180 && (!r.up || x.u < r.up.n)) r.up = { t, n: x.u };
+    if (x.m) { r.moods.push(x.m); r.months[t.getMonth()].push(x.m); r.week[t.getDay()].push(x.m); }
+  }
+  const own = (db.years || {})[y] || { hours: [], top: {} }, top = (k) => Object.values(own.top).filter((x) => x.k === k && x.n).sort((a, b) => b.n - a.n).slice(0, 3);
+  const peak = own.hours.reduce((b, n, i) => (n > (b ? b.n : 2) ? { i, n } : b), null), from = new Date(y, 0, 1).getTime(), to = new Date(y + 1, 0, 1).getTime();
+  const top1 = (l, need) => l.map((m, i) => ({ i, avg: mean(m), n: m.length })).filter((m) => m.n >= need).sort((a, b) => b.avg - a.avg)[0] || null;
+  const made = db.notes.map((n) => parseInt(String(n.id).slice(0, 8), 36)).filter((t) => t >= from && t < to).length;
+  return { ...r, did: r.r + r.s, doing: top('r'), going: top('e'), peak: peak && peak.i, notes: made, month: top1(r.months, 5), day: top1(r.week, 3), rated: r.moods.length, mood: mean(r.moods) };
+}
+const yearRuns = (y, now) => { const d = new Date(now); return d.getFullYear() === y && !(d.getMonth() === 11 && d.getDate() > 27); };
+function pandaKind(r) {
+  if (r.did + r.e < 10) return ['New friend', 'We have only just met. I can’t wait to see what you do.'];
+  if (r.f >= 60 * 10 && r.f > r.h) return ['Deep-focus panda', 'You sit down, and things get done.'];
+  if (r.e > r.did) return ['Out-and-about panda', 'Always on the way to something.'];
+  if (r.peak !== null && r.peak < 10) return ['Early-bamboo panda', 'Most things are done before others wake up.'];
+  if (r.peak >= 20) return ['Night panda', 'You come alive when it gets dark.'];
+  return r.streak >= 14 ? ['Never-miss panda', 'Day after day, you showed up.'] : ['Steady panda', 'One thing at a time, all year long.'];
+}
+/** News that waits in the mail: the month when it ends, the year from 28 December until the end of January. */
+function newsOf(db, now) {
+  const d = new Date(now), out = [], over = sameDay(now, new Date(d.getFullYear(), d.getMonth() + 1, 0)) && minuteOf(now) >= db.set.moodAt, m = over ? d : d.getDate() < 6 ? new Date(d.getFullYear(), d.getMonth() - 1, 1) : null;
+  if (m && weeksOf(db, m).reduce((n, w) => n + w.n, 0) > 2) out.push({ key: 'm' + m.getFullYear() + '-' + m.getMonth(), icon: 'color-palette-outline', title: 'Your ' + MONTHS[m.getMonth()] + ' in colour', sheet: { month: m.getTime() } });
+  const y = d.getMonth() === 11 && d.getDate() > 27 ? d.getFullYear() : d.getMonth() === 0 ? d.getFullYear() - 1 : 0;
+  if (y && yearOf(db, y, now).active > 2) out.push({ key: 'y' + y, icon: 'sparkles-outline', title: 'Your ' + y + ' is ready', sheet: { year: y } });
+  return out;
+}
+function moodRings(db, now) {
+  const out = [], d = new Date(now), year = new Date(d.getFullYear(), 11, 28, 18).getTime();
+  for (let i = 0; db.set.mood && i < 7; i++) {
+    const day = addDays(now, i), at = minsAt(day, db.set.moodAt), k = dayKey(day);
+    if (at > now && !(db.days[k] && db.days[k].m !== undefined)) out.push({ id: 'mood:' + k, kind: 'mood', at, title: 'How was your day?', body: day.getDate() === lastOf(day) ? 'Then see your whole ' + MONTHS[day.getMonth()] + ' in colour.' : 'Hold this to answer, or tap to open.' });
+  }
+  if (year > now && year - now < 40 * DAY_MS) out.push({ id: 'year', at: year, title: 'Your ' + d.getFullYear() + ' is ready', body: 'The panda looked back at your whole year. Come and see.' });
+  return out;
+}
+
+// ---------- how the day was, on screen ----------
+const TEARS = '<path d="M31 69 q-4.5 7 0 10 q4.5 -3 0 -10z M69 69 q-4.5 7 0 10 q4.5 -3 0 -10z" fill="#58b7ff" stroke="#ffffff" stroke-width="0.8"/>';
+const moodFace = (m, skin) => face(['', 'worried', 'worried', 'happy', 'proud', 'excited'][m], skin).replace('</svg>', (m === 1 ? TEARS : '') + '</svg>');
+function MoodRow({ value, skin, onPick }) {
+  return (
+    <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 4 }}>{[1, 2, 3, 4, 5].map((m) => (
+      <Press key={m} accessibilityLabel={MOODS[m][0]} accessibilityState={{ selected: value === m }} box={{ flex: 1 }} onPress={() => { buzz(); onPick(m); }} style={{ alignItems: 'center', paddingVertical: 8, borderRadius: 16, backgroundColor: value === m ? MOODS[m][1] : 'transparent' }}>
+        <SvgXml width={42} height={42} xml={moodFace(m, skin)} /><Text style={{ marginTop: 5, fontSize: 13, fontWeight: '600', color: value === m ? moodInk(m) : C.text }}>{MOODS[m][0]}</Text>
+      </Press>
+    ))}</View>
+  );
+}
+function DayAsk({ ask, skin, onPick, onSkip }) {
+  return (
+    <Appear style={[s.card, { padding: 14, marginBottom: 16 }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}><Text style={[s.itemT, { flex: 1, fontSize: 18 }]}>{ask}</Text><Pressable accessibilityRole="button" accessibilityLabel="Skip this day" hitSlop={12} onPress={() => { buzz(); onSkip(); }}><Ionicons name="close" size={20} color={C.dim} /></Pressable></View>
+      <MoodRow skin={skin} onPick={onPick} />
+    </Appear>
+  );
+}
+function MonthSheet({ db, now, start, skin, onSet, onYear, onClose }) {
+  const [at, setAt] = useState(() => { const d = new Date(start); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }), [pick, setPick] = useState(sameDay(start, now) ? dayKey(now) : ''), words = useRef(null);
+  const d = new Date(at), weeks = weeksOf(db, at), last = at >= new Date(new Date(now).getFullYear(), new Date(now).getMonth(), 1).getTime(), day = pick ? db.days[pick] || {} : null;
+  const keep = () => { if (words.current && words.current.k) onSet(words.current.k, { t: words.current.t.trim() }); words.current = null; };
+  const move = (n) => { buzz(); keep(); setPick(''); setAt(new Date(d.getFullYear(), d.getMonth() + n, 1).getTime()); };
+  const week = Array.from({ length: 7 }, (_, i) => moodOn(db, addDays(now, -i))).filter(Boolean), hard = last && week.filter((m) => m < 3).length > 3;
+  const did = day ? [[(day.r || 0) + (day.s || 0), 'thing done', 'things done'], [day.e || 0, 'event', 'events'], [day.f || 0, 'minute of focus', 'minutes of focus']].filter((x) => x[0]).map((x) => x[0] + ' ' + x[x[0] === 1 ? 1 : 2]).join(', ') : '';
+  return (
+    <Sheet title="How your days were" left="Close" onOut={keep} onClose={onClose}>{(out) => <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}><Text style={[s.big, { flex: 1 }]}>{MONTHS[d.getMonth()]} {d.getFullYear()}</Text><IconBtn name="chevron-back" label="Month before" onPress={() => move(-1)} />{last ? <View style={s.icon} /> : <IconBtn name="chevron-forward" label="Month after" onPress={() => move(1)} />}</View>
+      <View style={{ flexDirection: 'row', paddingHorizontal: 4 }}>{[1, 2, 3, 4, 5, 6, 0].map((i) => <Text key={i} style={s.mw}>{DAY_NAMES[i]}</Text>)}</View>
+      {weeks.map((w) => (
+        <View key={w.at.getTime()} style={{ flexDirection: 'row', padding: 4, marginBottom: 3, borderRadius: 16, backgroundColor: w.n ? MOODS[Math.round(w.avg)][1] + (C.dark ? '40' : '59') : 'transparent' }}>{w.list.map((x) => {
+          const k = dayKey(x), here = x.getMonth() === d.getMonth(), m = here ? moodOn(db, x) : 0, later = x > now;
+          return here ? (
+            <Pressable key={k} disabled={later} accessibilityRole="button" accessibilityLabel={x.getDate() + ' ' + MONTHS[x.getMonth()] + (m ? ', ' + MOODS[m][0] : '')} accessibilityState={{ selected: pick === k }} onPress={() => { buzz(); keep(); setPick(k); }} style={{ flex: 1, padding: 2 }}>
+              <View style={{ height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: m ? MOODS[m][1] : later ? 'transparent' : C.raise, borderWidth: 2, borderColor: pick === k ? C.text : 'transparent', opacity: later ? 0.35 : 1 }}><Text style={{ fontSize: 15, fontWeight: '600', color: m ? moodInk(m) : C.text }}>{x.getDate()}</Text></View>
+            </Pressable>
+          ) : <View key={k} style={{ flex: 1 }} />;
+        })}</View>
+      ))}
+      <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12, marginTop: 8, marginBottom: 12 }}>{[1, 2, 3, 4, 5].map((m) => <View key={m} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><View style={{ width: 11, height: 11, borderRadius: 4, backgroundColor: MOODS[m][1] }} /><Text style={{ color: C.dim, fontSize: 13 }}>{MOODS[m][0]}</Text></View>)}</View>
+      {day ? (
+        <Appear key={pick} style={[s.card, { backgroundColor: 'transparent', padding: 12, marginBottom: 14 }]}>
+          <Text style={[s.itemT, { marginBottom: 4 }]}>{dayLabel(keyDay(pick))}</Text>{did ? <Text style={[s.dim, { marginBottom: 4 }]}>{did}</Text> : null}
+          <MoodRow value={day.m} skin={skin} onPick={(m) => onSet(pick, { m })} />
+          <TextInput accessibilityLabel="A line about the day" defaultValue={day.t || ''} onChangeText={(t) => { words.current = { k: pick, t }; }} onBlur={keep} placeholder="Something to remember? (optional)" placeholderTextColor={C.dim} maxLength={140} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} style={[s.input, { fontSize: 16, marginTop: 10, marginBottom: 0 }]} />
+        </Appear>
+      ) : null}
+      <Text style={[s.body, { marginBottom: 14 }]}>{monthWords(db, at)}{hard ? ' These last days were heavy. Talking to someone you trust can help.' : ''}</Text>
+      <Btn label={'Your ' + d.getFullYear() + (yearRuns(d.getFullYear(), now) ? ' so far' : '')} kind="blue" onPress={() => out(() => onYear(d.getFullYear()))} />
+    </>}</Sheet>
+  );
+}
+
+// ---------- the year show ----------
+const SCENES = [['#16204a', '#3d55a8'], ['#5b1f45', '#c2544f'], ['#0f3f4a', '#26808a'], ['#3a2266', '#7f55b8'], ['#6a2f12', '#c47a2c'], ['#1a2c5e', '#4a72c4'], ['#4a1c3a', '#a8476f'], ['#12324a', '#3a7fa0'], ['#2c2150', '#6b4f9e'], ['#16204a', '#b0563f']];
+const many = (n) => groups(Math.round(n), '\u202f');
+/** A number that counts up to where it belongs. */
+function CountUp({ to, style }) {
+  const [n, setN] = useState(still ? to : 0);
+  useEffect(() => { if (still) return undefined; const t0 = Date.now(), t = setInterval(() => { const p = Math.min(1, (Date.now() - t0) / 1100); setN(Math.round(to * (1 - (1 - p) ** 3))); if (p >= 1) clearInterval(t); }, 33); return () => clearInterval(t); }, [to]);
+  return <Text numberOfLines={1} adjustsFontSizeToFit style={style}>{many(n)}</Text>;
+}
+function scenesOf(r, db, now) {
+  const so = yearRuns(r.y, now), hours = (m) => (m >= 90 ? Math.round(m / 60) : m), unit = (m, a) => (m >= 90 ? 'hours ' : m === 1 ? 'minute ' : 'minutes ') + a, n = (k, one, more) => many(k) + ' ' + (k === 1 ? one : more), on = (t) => new Date(t).getDate() + ' ' + MONTHS[new Date(t).getMonth()], list = (l) => l.map((x) => [x.t, x.n]);
+  const kind = pandaKind(r), full = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+  return [
+    { id: 'hi', act: 'wave', head: (db.set.name.trim() ? db.set.name.trim() + ', this' : 'This') + (so ? ' is your ' + r.y + ' so far' : ' was your ' + r.y), text: 'Tap to look back with me.' },
+    r.did && { id: 'did', act: 'party', over: 'You got done', big: r.did, head: r.did === 1 ? 'thing' : 'things', text: [r.s ? n(r.r, 'reminder', 'reminders') + ' and ' + n(r.s, 'morning step', 'morning steps') + '.' : '', r.best && r.best.n > 2 ? 'Your fullest day was ' + on(r.best.t) + ', with ' + r.best.n + '.' : ''].filter(Boolean).join(' ') },
+    r.doing.length && { id: 'top', act: 'hop', head: 'What you did most', list: list(r.doing) },
+    r.e && { id: 'events', act: 'spin', over: 'You went to', big: r.e, head: r.e === 1 ? 'event' : 'events', text: r.h ? 'That is ' + many(hours(r.h)) + ' ' + unit(r.h, 'of your life.') : '', list: list(r.going) },
+    r.f && { id: 'focus', act: 'munch', over: 'You focused for', big: hours(r.f), head: unit(r.f, '').trim(), text: r.longFocus ? 'The longest was ' + on(r.longFocus.t) + ', ' + n(r.longFocus.n, 'minute', 'minutes') + '.' : '' },
+    (r.peak !== null || r.up) && { id: 'time', act: 'nod', over: r.peak !== null ? 'Your strongest hour was' : 'Your earliest morning was', word: minuteWord(r.peak !== null ? r.peak * 60 : r.up.n), text: r.up ? (r.peak !== null ? 'And your earliest morning was ' + minuteWord(r.up.n) + ', on ' : 'That was on ') + on(r.up.t) + '.' : 'That is when you ticked the most.' },
+    r.rated > 2 && { id: 'mood', act: 'pet', head: 'How it felt', pixels: true, text: [r.month ? MONTHS[r.month.i] + ' was your best month.' : '', r.day ? 'You like ' + full[r.day.i] + ' most.' : '', n(r.moods.filter((m) => m > 3).length, 'good day', 'good days') + ' in all.'].filter(Boolean).join(' ') },
+    r.streak > 2 && { id: 'streak', act: 'hop', over: 'You kept going for', big: r.streak, head: 'days in a row', text: 'Every one of them with something done.' },
+    { id: 'kind', act: 'giggle', over: 'This year you were a', word: kind[0], small: true, text: kind[1] },
+    { id: 'end', act: 'party', head: 'Your ' + r.y + (so ? ' so far' : ''), facts: [['Things done', r.did], ['Events', r.e], [r.f >= 90 ? 'Hours of focus' : 'Minutes of focus', hours(r.f)], ['Notes', r.notes], ['Good days', r.moods.filter((m) => m > 3).length], ['Longest streak', r.streak]].filter((x) => x[1]), share: true },
+  ].filter(Boolean);
+}
+function YearShow({ db, y, now, pal, onClose }) {
+  const inset = useSafeAreaInsets(), { width, height } = useWindowDimensions(), [data] = useState(() => yearOf(db, y, now)), scenes = useMemo(() => scenesOf(data, db, now), []), [i, setI] = useState(0), drift = useSway(5200, true);
+  const x = scenes[i], go1 = (n) => { buzz(); if (i + n >= scenes.length) onClose(); else setI(Math.max(0, i + n)); }, white = { color: '#ffffff', textAlign: 'center' }, room = Math.min(width, 480) - 56, px = Math.floor((room - 30) / 31), most = x.list && x.list[0] ? x.list[0][1] : 1, hats = ['party', 'crown', 'party'], short = height < 700;
+  const share = () => Share.share({ message: 'My ' + y + ' with the panda: ' + x.facts.map(([l, n]) => many(n) + ' ' + l.toLowerCase()).join(', ') + '. I was a ' + pandaKind(data)[0] + '.' }).catch(() => {});
+  return (
+    <Modal visible animationType="fade" onRequestClose={onClose}>
+      <LinearGradient colors={SCENES[i % SCENES.length]} start={{ x: 0, y: 0 }} end={{ x: 0.7, y: 1 }} style={{ flex: 1, overflow: 'hidden' }}>
+        {[[0.1, 0.12, 300, 24], [0.75, 0.3, 220, -30], [0.3, 0.8, 380, 18]].map(([l, t, size, by], n) => <Animated.View key={n} pointerEvents="none" style={{ position: 'absolute', left: width * l - size / 2, top: height * t - size / 2, width: size, height: size, borderRadius: size / 2, backgroundColor: '#ffffff0f', transform: [{ translateY: drift.interpolate({ inputRange: [0, 1], outputRange: [-by, by] }) }, { translateX: drift.interpolate({ inputRange: [0, 1], outputRange: [by, -by] }) }] }} />)}
+        <Pressable accessibilityRole="button" accessibilityLabel="Next" onPress={(e) => go1(e.nativeEvent.pageX !== undefined && e.nativeEvent.pageX < width * 0.3 && e.nativeEvent.pageX > 0 ? -1 : 1)} style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', paddingHorizontal: 28, paddingTop: inset.top + 60, paddingBottom: inset.bottom + 30 }]}>
+          <View key={x.id} style={{ width: '100%', maxWidth: 480, alignItems: 'center' }}>
+            <Panda label="Panda" size={short || x.pixels || x.facts ? 78 : 116} mood={x.pixels ? (data.mood < 2.5 ? 'happy' : 'proud') : 'excited'} skin={pal.skin} wear={x.id === 'end' || x.id === 'did' ? hats[0] : pal.wear} act={{ name: x.act, key: x.id }} />
+            <View style={{ height: short ? 18 : 30 }} />
+            {x.over ? <Appear i={1}><Text style={[white, { fontSize: 22, fontWeight: '600' }]}>{x.over}</Text></Appear> : null}
+            {x.big ? <Appear i={2} style={{ width: '100%' }}><CountUp to={x.big} style={[white, { fontSize: short ? 84 : 108, fontWeight: '800', letterSpacing: -2 }]} /></Appear> : null}
+            {x.word ? <Appear i={2} style={{ width: '100%' }}><Text style={[white, { fontSize: x.small ? 46 : 88, fontWeight: '800', marginVertical: 8 }]}>{x.word}</Text></Appear> : null}
+            {x.head ? <Appear i={x.big ? 3 : 1}><Text style={[white, { fontSize: x.big ? 28 : 34, fontWeight: '800', marginBottom: 8 }]}>{x.head}</Text></Appear> : null}
+            {x.pixels ? <Appear i={2} style={{ marginVertical: 14 }}>{data.months.map((_, m) => <View key={m} style={{ flexDirection: 'row', marginBottom: 3 }}>{Array.from({ length: new Date(y, m + 1, 0).getDate() }, (__, d) => { const v = moodOn(db, new Date(y, m, d + 1)); return <View key={d} style={{ width: px, height: Math.min(px + 5, 16), marginRight: 1, borderRadius: 2.5, backgroundColor: v ? MOODS[v][1] : '#ffffff22' }} />; })}</View>)}</Appear> : null}
+            {x.text ? <Appear i={4}><Text style={[white, { fontSize: 18, lineHeight: 26, opacity: 0.94 }]}>{x.text}</Text></Appear> : null}
+            {x.list && x.list.length ? <View style={{ width: '100%', marginTop: 20, gap: 12 }}>{x.list.map(([t, n], k) => <Appear key={t} i={4 + k}><View style={{ borderRadius: 16, overflow: 'hidden', backgroundColor: '#ffffff1f' }}><View style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: Math.max(12, (n / most) * 100) + '%', backgroundColor: '#ffffff33' }} /><View style={{ flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 13, gap: 10 }}><Text numberOfLines={1} style={{ flex: 1, color: '#ffffff', fontSize: 18, fontWeight: '700' }}>{t}</Text><Text style={{ color: '#ffffff', fontSize: 18, fontWeight: '700' }}>{n}×</Text></View></View></Appear>)}</View> : null}
+            {x.facts ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', width: '100%', marginTop: 12 }}>{x.facts.map(([l, n], k) => <Appear key={l} i={2 + k} style={{ width: '48.5%', marginBottom: 10, borderRadius: 18, backgroundColor: '#ffffff21', paddingVertical: 14, alignItems: 'center' }}><Text style={[white, { fontSize: 30, fontWeight: '800' }]}>{many(n)}</Text><Text style={[white, { fontSize: 14, opacity: 0.94 }]}>{l}</Text></Appear>)}</View> : null}
+            {x.share ? <Press onPress={share} box={{ marginTop: 10 }} style={{ backgroundColor: '#ffffff', borderRadius: 26, paddingHorizontal: 30, height: 52, justifyContent: 'center' }}><Text style={{ color: '#16204a', fontSize: 17, fontWeight: '700' }}>Share</Text></Press> : null}
+          </View>
+        </Pressable>
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: inset.top + 10, left: 16, right: 16 }}>
+          <View style={{ flexDirection: 'row', gap: 4 }}>{scenes.map((z, n) => <View key={z.id} style={{ flex: 1, height: 3.5, borderRadius: 2, backgroundColor: n <= i ? '#ffffff' : '#ffffff45' }} />)}</View>
+          <Pressable accessibilityRole="button" accessibilityLabel="Close the year" hitSlop={12} onPress={onClose} style={{ alignSelf: 'flex-end', marginTop: 12 }}><Ionicons name="close" size={28} color="#ffffff" /></Pressable>
+        </View>
+      </LinearGradient>
+    </Modal>
+  );
+}
+
+// ---------- a copy of everything, to keep outside the app ----------
+const openDb = (d) => { const learn = { ...LEARN, ...d.learn }; return { ...EMPTY, ...d, set: { ...SET, ...d.set }, learn: { ...learn, since: learn.since || Date.now() } }; };
+/** Writes the copy as a file and opens the iPhone's share sheet, where "Save to Files" keeps it in iCloud Drive. */
+async function saveCopy(db) {
+  const fs = files(), d = new Date(), text = JSON.stringify({ app: 'my-day', made: Date.now(), db });
+  const f = new fs.FileSystemFile(fs.documentDirectory.replace(/\/*$/, '/') + 'My day ' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '.json');
+  if (!f.exists) f.create({ intermediates: true, overwrite: true });
+  await f.write(text);
+  const r = await Share.share({ url: f.uri });
+  return r.action !== 'dismissedAction';
+}
+/** The saved data inside a copy, or null if the file is something else. */
+function readCopy(text) {
+  try {
+    const c = JSON.parse(text), d = c && c.app === 'my-day' && c.db, lists = ['items', 'notes', 'bills', 'alarms', 'routine', 'folders'], maps = ['set', 'learn', 'days', 'years', 'mail', 'calDone'];
+    return d && Array.isArray(d.items) && lists.every((k) => d[k] === undefined || Array.isArray(d[k])) && maps.every((k) => d[k] === undefined || (d[k] && typeof d[k] === 'object')) ? openDb({ ...d, focus: null, snooze: EMPTY.snooze }) : null;
+  } catch (e) { return null; }
+}
+async function pickCopy() {
+  const r = await requireOptionalNativeModule('ExpoDocumentPicker').getDocumentAsync({ type: ['application/json'], copyToCacheDirectory: true, multiple: false, base64: false });
+  if (r.canceled || !r.assets || !r.assets[0]) return undefined;
+  return readCopy(await new (files().FileSystemFile)(r.assets[0].uri).text());
+}
+function CopyPart({ db, onRestore }) {
+  const [msg, setMsg] = useState('');
+  const save = () => saveCopy(db).then((ok) => setMsg(ok ? 'Saved. Keep it in Files or iCloud Drive.' : '')).catch(() => setMsg('The copy could not be made this time.'));
+  const back = () => pickCopy().then((d) => {
+    if (d === undefined) return;
+    if (!d) { setMsg('That file is not a copy of My day.'); return; }
+    Alert.alert('Use this copy?', 'It replaces everything that is in the app now.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Replace', style: 'destructive', onPress: () => onRestore(d) }]);
+  }).catch(() => setMsg('That file could not be opened.'));
+  return (
+    <View style={{ marginBottom: 12 }}>
+      <Text style={s.hint}>Your year is kept only on this iPhone. Save a copy now and then, so it can’t get lost. Photos and recordings in notes are not in the copy.</Text>
+      <View style={{ flexDirection: 'row', gap: 8 }}><Btn flex label="Save a copy" kind="blue" onPress={save} /><Btn flex label="Open a copy" onPress={back} /></View>
+      {msg ? <Text accessibilityRole="alert" style={[s.hint, { marginTop: 8, marginBottom: 0 }]}>{msg}</Text> : null}
+    </View>
+  );
+}
+
 // ---------- one reminder or event in a list ----------
 function ItemCard({ x, now, notes, rules, onNote, onToggle, onOpen, onAnswer }) {
   const tied = x.done ? [] : notesFor(notes, x);
@@ -2981,7 +3259,7 @@ function moodOf(db, now) {
   const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type !== 'event' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
   return lateOnes(db.items, now).length ? 'worried' : done && !open ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
 }
-function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, onBills, onMail, change, ...rest }) {
+function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, onBills, onMail, onMood, change, ...rest }) {
   const hrs = new Date(now).getHours(), bed = db.routine.length && hrs >= 4 && hrs < 12 && !(db.up.at && sameDay(db.up.at, now)) && (db.alarms.length || db.up.at), alarm = nextAlarms(db, now)[0];
   const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
   const open = today.filter((x) => !x.done && (x.type !== 'event' || x.end > now));
@@ -2990,7 +3268,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
   const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
   const tip = next && notesFor(rest.notes, next)[0];
   const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
-  const mood = moodOf(db, now), due = sameDay(day, now) ? dueSoon(db.bills, now) : [];
+  const mood = moodOf(db, now), asked = sameDay(day, now) ? dayToAsk(db, now) : null, due = sameDay(day, now) ? dueSoon(db.bills, now) : [];
   const hello = hr < 5 ? 'Still up?' : hr < 12 ? 'Morning!' : hr < 18 ? 'Hey!' : 'Evening!';
   const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.');
   const slipped = (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
@@ -3024,6 +3302,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
       {sameDay(day, now) ? (
         <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || <>{say}{next ? <> Up next: <Text style={s.hot}>{next.title}</Text> at {hm(next.at)}.{tip ? <> Your note: “{clip(noteGist(tip), 60)}”</> : null}</> : null}{slipped}</>}</Text></View></View>
       ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
+      {asked ? <DayAsk key={asked.k} ask={asked.ask} skin={pal.skin} onPick={(m) => onMood(asked.k, m)} onSkip={() => onMood(asked.k, 0)} /> : null}
       {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
       {sameDay(day, now) && bed ? (
         <View style={[s.card, s.item, { marginBottom: 14 }]}><Ionicons name="sunny" size={24} color={C.gold} />
@@ -3039,7 +3318,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
   );
 }
 const canShowPhone = () => !!phoneCalendar();
-function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, onBills, change, ...rest }) {
+function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, onBills, onMonth, change, ...rest }) {
   const d = new Date(day), first = new Date(d.getFullYear(), d.getMonth(), 1), from = monday(first);
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0), weeks = Math.round((monday(last) - from) / (7 * 24 * 60 * MIN)) + 1;
   const offer = !db.set.cal && canShowPhone();
@@ -3048,7 +3327,8 @@ function Calendar({ db, now, day, setDay, onUp, onWake, onCalendar, onBills, cha
   const move = (n) => { const max = new Date(d.getFullYear(), d.getMonth() + n + 1, 0).getDate(); setDay(new Date(d.getFullYear(), d.getMonth() + n, Math.min(d.getDate(), max)).getTime()); };
   return (
     <>
-      <Head title={MONTHS[d.getMonth()] + ' ' + d.getFullYear()}>
+      <Head title={MONTHS[d.getMonth()] + (d.getFullYear() === new Date(now).getFullYear() ? '' : ' ' + d.getFullYear())}>
+        <IconBtn name="happy-outline" label="How my days were" onPress={onMonth} />
         <IconBtn name="chevron-back" label="Previous month" onPress={() => move(-1)} />
         <IconBtn name="chevron-forward" label="Next month" onPress={() => move(1)} />
       </Head>
@@ -3154,8 +3434,8 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, textOk: false, device: '', cal: false, calOff: [], lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
-const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {}, learn: LEARN, bills: [], mail: { seen: [], log: [] }, folders: [['school', 'School'], ['home', 'Home'], ['ideas', 'Ideas']].map(([id, name]) => ({ id, name })),
+const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, textOk: false, device: '', cal: false, calOff: [], lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260, mood: true, moodAt: 1230 };
+const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {}, learn: LEARN, bills: [], mail: { seen: [], log: [] }, days: {}, years: {}, tally: 0, folders: [['school', 'School'], ['home', 'Home'], ['ideas', 'Ideas']].map(([id, name]) => ({ id, name })),
   routine: [['Drink a glass of water', 2], ['Wash up and brush teeth', 10], ['Get dressed', 10], ['Have breakfast', 15]].map(([title, min], i) => ({ id: 'r' + i, title, min })) };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -3190,7 +3470,7 @@ function Main() {
 
   function load() {
     setBroken(false);
-    AsyncStorage.getItem(KEY).then((t) => { const d = t ? JSON.parse(t) : {}; const learn = { ...LEARN, ...d.learn }; setDb({ ...EMPTY, ...d, set: { ...SET, ...d.set }, learn: { ...learn, since: learn.since || Date.now() } }); }).catch(() => setBroken(true));
+    AsyncStorage.getItem(KEY).then((t) => { const d = t ? JSON.parse(t) : {}; setDb(openDb(d)); }).catch(() => setBroken(true));
   }
   useEffect(load, []);
   useEffect(() => {
@@ -3206,7 +3486,7 @@ function Main() {
     if (!cal) return;
     (async () => {
       const ok = allowedBy(await cal.getCalendarPermissionsAsync());
-      const got = ok ? await readCalendar([[addDays(month, -7), addDays(month, 45)], [addDays(t, -7), addDays(t, 35)]]) : { events: [], calendars: [] };
+      const got = ok ? await readCalendar([[addDays(month, -7), addDays(month, 45)], [addDays(t, -35), addDays(t, 35)]]) : { events: [], calendars: [] };
       if (turn1 === reading.current) setPhoneCal({ ...got, denied: !ok, problem: ok ? '' : 'My day may not read your calendar. Allow Calendars for Expo Go in the iPhone’s Settings.' });
     })().catch(() => { if (turn1 === reading.current) setPhoneCal((p) => ({ ...p, denied: false, problem: 'Your iPhone calendar could not be read this time.' })); });
   }, [calOn, month, calLook]);
@@ -3214,6 +3494,9 @@ function Main() {
   const all = useMemo(() => (db ? { ...db, items: [...db.items, ...phoneItems(db, phoneCal.events)] } : null), [db, phoneCal.events]);
   const latestAll = useRef([]);
   latestAll.current = all ? all.items : [];
+  const calRead = !calOn || phoneCal.calendars.length > 0 || !!phoneCal.problem, today0 = dayStart(now).getTime();
+  // once a day is over its events are counted, for the year
+  useEffect(() => { if (all && calRead && all.tally < today0) setDb((d) => tally(d, all.items, Date.now())); }, [all, calRead, today0]);
   const ready = !!db, answered = useRef(''), acts = useRef({});
   useEffect(() => {
     if (!NATIVE || !ready) return undefined;
@@ -3224,11 +3507,12 @@ function Main() {
       answered.current = stamp;
       Notifications.clearLastNotificationResponseAsync().catch(() => {});
       if (data.wake) { if (r.actionIdentifier === 'up') acts.current.up(); else if (r.actionIdentifier === 'nap') acts.current.nap(); else setNow(Date.now()); return; }
+      if (id.startsWith('mood:')) { const m = /^mood[1-5]$/.test(r.actionIdentifier) ? Number(r.actionIdentifier.slice(4)) : 0; if (m) setDb((d) => setMood(d, id.slice(5), { m })); setNow(Date.now()); return; }
       setDb((d) => {
         if (isDone(d.items, id)) return d;
         if (r.actionIdentifier === 'later') return notNow(d, id, Date.now(), latestAll.current).db;
         const x = findItem(d.items, id), learn = r.actionIdentifier === 'done' || r.actionIdentifier === 'early' ? learnTap(d, x, r.actionIdentifier, Date.now()) : d.learn;
-        if (r.actionIdentifier === 'done' || r.actionIdentifier === 'early') return { ...d, learn, xp: d.xp + XP[(d.items.find((x) => x.id === id.split('@')[0]) || { type: 'reminder' }).type], items: setDone(d.items, id, true) };
+        if (r.actionIdentifier === 'done' || r.actionIdentifier === 'early') return { ...countTick(d, x), learn, xp: d.xp + XP[(d.items.find((x) => x.id === id.split('@')[0]) || { type: 'reminder' }).type], items: setDone(d.items, id, true) };
         return r.actionIdentifier === 'snooze' ? { ...d, items: moveTo(d.items, id, Date.now() + 15 * MIN) } : d;
       });
       setNow(Date.now());
@@ -3285,11 +3569,11 @@ function Main() {
 
   const putDb = (fn) => setDb((d) => ({ ...d, ...fn(d) }));
   function iAmUp() {
-    const t = Date.now(), before = { items: db.items, up: db.up, snooze: db.snooze, alarms: db.alarms }, after = getUp(db, t);
+    const t = Date.now(), before = { items: db.items, up: db.up, snooze: db.snooze, alarms: db.alarms, days: db.days }, after = getUp(db, t);
     const cancelled = db.alarms.flatMap((a) => ringsOf(a, t + 1, t + HOUR)).sort((a, b) => a - b)[0], steps = after.items.filter((x) => x.type === 'routine' && sameDay(x.at, t) && !x.done);
     if (NATIVE) Notifications.dismissAllNotificationsAsync().catch(() => {});
     cheer(); setNow(t); setMenu(false); setSheet(null);
-    setDb((d) => getUp(d, t));
+    setDb((d) => { const n = getUp(d, t), k = dayKey(t); return n.up.test || (d.days[k] && d.days[k].u) ? n : setMood(n, k, { u: minuteOf(t) }); });
     setDay(dayStart(t).getTime()); if (tab !== 'home') go('home');
     react('wave', 'Good morning!' + (steps.length ? ' First: ' + steps[0].title.toLowerCase() + '.' : ''));
     setToast({ text: 'Up at ' + hm(t) + (cancelled && !after.up.test ? '. Your ' + hm(cancelled) + ' alarm is off' : ''), undo: () => setDb((d) => ({ ...d, ...before })) });
@@ -3385,12 +3669,12 @@ function Main() {
       const x = findItem(d.items, id), had = x && d.learn.early[id.split('@')[0]];
       if (!x || isDone(d.items, id) === done) return d;
       const learn = done ? learnTap(d, x, how, Date.now()) : had ? { ...d.learn, early: { ...d.learn.early, [id.split('@')[0]]: { ...had, n: had.n - 1 } } } : d.learn;
-      return { ...d, learn, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: setDone(d.items, id, done) };
+      return { ...countTick(d, x, done ? 1 : -1), learn, xp: Math.max(0, d.xp + (done ? pts : -pts)), items: setDone(d.items, id, done) };
     });
   }
   const putBack = (id) => { const old = db.items.find((y) => y.id === id.split('@')[0]); return () => { smooth(); setDb((d) => ({ ...d, items: put(d.items, old) })); }; };
   /** Puts back what a tap changed, what the panda learned from it included. */
-  const undoTo = () => { const { items, learn, bills, mail, xp, calDone } = db; return () => { buzz(); smooth(); setDb((d) => ({ ...d, items, learn, bills, mail, xp, calDone })); }; };
+  const undoTo = () => { const { items, learn, bills, mail, xp, calDone, days, years } = db; return () => { buzz(); smooth(); setDb((d) => ({ ...d, items, learn, bills, mail, xp, calDone, days, years })); }; };
   function change(fn, words) {
     const undo = undoTo();
     setNow(Date.now());
@@ -3472,17 +3756,26 @@ function Main() {
     smooth();
     setNow(t);
     setDb((d) => ({
-      ...d, focus: null, xp: d.xp + pts, log: { day: today, min: (d.log.day === today ? d.log.min : 0) + min },
+      ...addTo(item ? countTick(d, findItem(d.items, f.item), 1, t) : d, t, { f: min }), focus: null, xp: d.xp + pts, log: { day: today, min: (d.log.day === today ? d.log.min : 0) + min },
       items: item ? setDone(d.items, f.item, true) : d.items, calDone: fromPhone ? { ...d.calDone, [f.item]: t } : d.calDone,
     }));
     setToast({ text: done ? 'Nice work' + (pts ? ', +' + pts + ' XP' : '') : 'Stopped. Pick what is next.' });
   }
 
+  function rateDay(k, m) {
+    const undo = undoTo();
+    smooth(); setNow(Date.now());
+    setDb((d) => setMood(d, k, { m }));
+    if (!m) { setToast({ text: 'Skipped', undo }); return; }
+    cheer();
+    react(m > 3 ? 'party' : m < 3 ? 'pet' : 'nod', m > 3 ? 'That makes me happy!' : m < 3 ? 'Thank you for telling me. Tomorrow is a new day.' : 'Okay days count too.');
+    setToast({ text: 'Saved as ' + MOODS[m][0].toLowerCase(), undo });
+  }
   const addFix = (q, words) => { cheer(); react('nod'); change((d) => addRule(d, q), words); };
   const tabW = (width - 36) / TABS.length;
   const pal = { mood: moodOf(all, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
   const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
-  const list = { notes: db.notes, onNote: openNote, rules: db.learn.rules, change, onBills: () => { buzz(); setSheet({ bills: true }); }, onMail: () => { buzz(); setSheet({ mail: true }); }, onToggle: (x) => toggle(x), onAnswer: answerTo, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
+  const list = { notes: db.notes, onNote: openNote, rules: db.learn.rules, change, onBills: () => { buzz(); setSheet({ bills: true }); }, onMonth: () => { buzz(); setSheet({ month: day }); }, onMood: rateDay, onMail: () => { buzz(); setSheet({ mail: true }); }, onToggle: (x) => toggle(x), onAnswer: answerTo, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
@@ -3540,11 +3833,13 @@ function Main() {
       {sheet && sheet.wake ? <WakeSheet db={db} now={now} onChange={putDb} onClose={() => setSheet(null)} onTest={() => { const t = Date.now(); setDb((d) => ({ ...d, snooze: { at: t + MIN, set: t, test: true } })); setToast({ text: 'Rings at ' + hm(t + MIN) + '. Lock your iPhone to try it.' }); }} /> : null}
       {sheet && sheet.event ? <PhoneEventSheet x={sheet.event} onRule={addFix} notes={db.notes} onNote={openNote} onClose={() => setSheet(null)} onHide={(c) => { setOption({ calOff: [...db.set.calOff, c.id] }); setToast({ text: '“' + c.title + '” is hidden', undo: () => setDb((d) => ({ ...d, set: { ...d.set, calOff: d.set.calOff.filter((k) => k !== c.id) } })) }); }} /> : null}
       {sheet && sheet.photo ? <PhotoSheet set={db.set} items={all.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
-      {sheet && sheet.mail ? <MailSheet db={all} now={now} pal={pal} onBills={() => setSheet({ bills: true })} onSeen={(keys) => setDb((d) => ({ ...d, mail: { ...d.mail, seen: [...d.mail.seen, ...keys.filter((k) => !d.mail.seen.includes(k))].slice(-80) } }))} onClose={() => setSheet(null)} change={(fn, words) => { const undo = change(fn, words); setToast(null); return undo; }} /> : null}
+      {sheet && sheet.mail ? <MailSheet db={all} now={now} pal={pal} onOpen={setSheet} onBills={() => setSheet({ bills: true })} onSeen={(keys) => setDb((d) => ({ ...d, mail: { ...d.mail, seen: [...d.mail.seen, ...keys.filter((k) => !d.mail.seen.includes(k))].slice(-80) } }))} onClose={() => setSheet(null)} change={(fn, words) => { const undo = change(fn, words); setToast(null); return undo; }} /> : null}
+      {sheet && sheet.month ? <MonthSheet db={db} now={now} start={sheet.month} skin={db.set.skin} onSet={(k, p) => { smooth(); setDb((d) => setMood(d, k, p)); }} onYear={(y) => setSheet({ year: y })} onClose={() => setSheet(null)} /> : null}
+      {sheet && sheet.year ? <YearShow db={all} y={sheet.year} now={now} pal={pal} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.knows ? <KnowsSheet db={db} change={change} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.bills ? <BillsSheet db={db} now={now} start={sheet.bills === true ? null : sheet.bills} change={change} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.wardrobe ? <WardrobeSheet set={db.set} xp={db.xp} mood={pal.mood} now={now} onChange={setOption} onClose={() => setSheet(null)} /> : null}
-      {sheet && sheet.options ? <OptionsSheet set={db.set} bills={db.bills} onOpen={setSheet} phone={phoneCal} onCalendar={showCalendar} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb({ ...EMPTY, learn: { ...LEARN, since: Date.now() } }); sweepFiles([], true); setToast({ text: 'Everything was erased.' }); }} /> : null}
+      {sheet && sheet.options ? <OptionsSheet db={db} onRestore={(d) => { setDb(d); setDay(dayStart(Date.now()).getTime()); cheer(); setToast({ text: 'Your copy is back.' }); }} set={db.set} bills={db.bills} onOpen={setSheet} phone={phoneCal} onCalendar={showCalendar} onChange={setOption} onClose={() => setSheet(null)} onErase={() => { setDb({ ...EMPTY, learn: { ...LEARN, since: Date.now() } }); sweepFiles([], true); setToast({ text: 'Everything was erased.' }); }} /> : null}
     </View>
   );
 }
