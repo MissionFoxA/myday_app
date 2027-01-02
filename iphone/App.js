@@ -918,7 +918,9 @@ function Peek({ show, bottom, text, ...rest }) {
   if (!here) return null;
   return (
     <>
-      <Animated.View style={{ position: 'absolute', left: 32, bottom, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [90, 0] }) }] }}><Panda size={62} awake={show} {...rest} /></Animated.View>
+      <View pointerEvents="box-none" testID="peek" style={{ position: 'absolute', left: 0, width: 220, bottom: bottom - 25, height: 230, overflow: 'hidden' }}>
+        <Animated.View style={{ position: 'absolute', left: 32, bottom: 25, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [122, 0] }) }] }}><Panda size={62} awake={show} {...rest} /></Animated.View>
+      </View>
       {show && text ? <Appear key={text} style={[s.card, s.peekSay, { bottom: bottom + 16 }]}><Text style={s.sayT}>{text}</Text></Appear> : null}
     </>
   );
