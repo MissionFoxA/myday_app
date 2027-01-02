@@ -750,7 +750,7 @@ function wears(now, focusing, hat) {
   const d = new Date(now), day = (d.getMonth() + 1) * 100 + d.getDate(), h = d.getHours();
   return focusing ? 'phones' : hat === 'none' ? '' : day === 1231 || day === 101 ? 'party' : day >= 1224 && day <= 1226 ? 'santa' : h >= 22 || h < 5 ? 'cap' : '';
 }
-const FACE = { hop: 'excited', party: 'excited', giggle: 'excited', pet: 'excited', shake: 'worried', wave: 'proud', nod: 'proud', spin: 'worried', munch: 'happy' };
+const FACE = { hop: 'excited', party: 'excited', giggle: 'excited', pet: 'excited', look: 'happy', wave: 'proud', nod: 'proud', spin: 'excited', munch: 'happy', stretch: 'proud', roll: 'excited' };
 const PUFF = {
   heart: '<path d="M10 17 C2 11 1 7 3 4.5 C5 2 8.5 3 10 6 C11.5 3 15 2 17 4.5 C19 7 18 11 10 17Z" fill="#ff7d9c"/>',
   star: '<path d="M10 1 L12.6 7.2 L19 7.8 L14 12 L15.6 18.5 L10 15 L4.4 18.5 L6 12 L1 7.8 L7.4 7.2Z" fill="#f4b83f"/>',
@@ -842,28 +842,34 @@ const over = (inner) => '<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/200
 /** The mascot. It breathes, blinks and nibbles by itself; `act` = {name, key} makes it do something once. */
 function Panda({ mood, size = 56, act, wear, skin = 'classic', awake = true, onPress, onLongPress, label = 'Panda' }) {
   const breath = useSway(1700, awake), y = useRef(new Animated.Value(0)).current, x = useRef(new Animated.Value(0)).current, turn = useRef(new Animated.Value(0)).current;
-  const fat = useRef(new Animated.Value(1)).current, shut = useRef(new Animated.Value(0)).current, hand = useRef(new Animated.Value(0)).current;
+  const fat = useRef(new Animated.Value(1)).current, girth = useRef(new Animated.Value(1)).current, shut = useRef(new Animated.Value(0)).current, hand = useRef(new Animated.Value(0)).current;
   const [doing, setDoing] = useState(null);
   const later = useRef([]);
   const play = (name) => {
     later.current.forEach(clearTimeout);
     [y, x, turn].forEach((v) => { v.stopAnimation(); v.setValue(0); });
-    fat.stopAnimation(); fat.setValue(1); hand.stopAnimation(); hand.setValue(0);
+    [fat, girth].forEach((v) => { v.stopAnimation(); v.setValue(1); }); hand.stopAnimation(); hand.setValue(0);
     setDoing({ name, key: Date.now() });
-    later.current = [setTimeout(() => setDoing(null), name === 'munch' ? 2900 : 1700)];
+    later.current = [setTimeout(() => setDoing(null), name === 'munch' ? 2900 : name === 'roll' || name === 'stretch' ? 2400 : 1700)];
     if (still) return;
     const to = (v, toValue, duration, easing = Easing.inOut(Easing.quad)) => Animated.timing(v, { toValue, duration, easing, useNativeDriver: true });
     const row = (v, list, t) => Animated.sequence(list.map((k) => to(v, k, t)));
-    const jump = (h) => Animated.sequence([to(fat, 0.86, 90), Animated.parallel([to(fat, 1.07, 130), to(y, -h, 210, Easing.out(Easing.quad))]), Animated.parallel([to(fat, 1, 160), to(y, 0, 190, Easing.in(Easing.quad))]), to(fat, 0.9, 70), to(fat, 1, 110)]);
+    // squash and stretch: what it loses in height it gains in width, like something soft
+    const squash = (h, time) => Animated.parallel([to(fat, h, time, Easing.out(Easing.quad)), to(girth, 1 + (1 - h) * 0.7, time, Easing.out(Easing.quad))]);
+    const settle1 = () => Animated.parallel([fat, girth].map((v) => Animated.spring(v, { toValue: 1, speed: 14, bounciness: 14, useNativeDriver: true })));
+    const jump = (h) => Animated.sequence([squash(0.84, 110), Animated.parallel([squash(1.1, 150), to(y, -h, 230, Easing.out(Easing.quad))]), Animated.parallel([squash(1, 150), to(y, 0, 210, Easing.in(Easing.quad))]), squash(0.88, 70)]);
     const moves = {
-      hop: () => Animated.sequence([jump(size * 0.36), jump(size * 0.2)]),
-      party: () => Animated.parallel([Animated.sequence([jump(size * 0.5), jump(size * 0.36), jump(size * 0.2)]), Animated.sequence([Animated.delay(90), to(turn, 360, 420)])]),
-      giggle: () => row(turn, [-11, 10, -9, 8, -5, 0], 95),
-      pet: () => Animated.sequence([row(turn, [8, -8, 8, 0], 260)]),
-      shake: () => row(x, [-5, 5, -4, 4, -2, 0], 75),
-      nod: () => row(y, [5, -1, 5, 0], 130),
-      spin: () => Animated.sequence([to(turn, 720, 900), row(turn, [709, 728, 714, 720], 130)]),
-      wave: () => Animated.parallel([row(turn, [6, 6, 6, 0], 330), row(hand, [1, -1, 1, -1, 1, 0], 190)]),
+      hop: () => Animated.sequence([jump(size * 0.36), jump(size * 0.18), settle1()]),
+      party: () => Animated.sequence([Animated.parallel([jump(size * 0.55), Animated.sequence([Animated.delay(110), to(turn, 360, 440)])]), jump(size * 0.25), settle1()]),
+      giggle: () => Animated.sequence([squash(0.9, 90), squash(1.05, 110), squash(0.92, 100), squash(1.04, 110), settle1()]),
+      pet: () => Animated.sequence([Animated.parallel([squash(0.9, 380), to(turn, 9, 380)]), Animated.delay(450), Animated.parallel([settle1(), to(turn, 0, 420)])]),
+      look: () => Animated.sequence([to(turn, -12, 380), Animated.delay(620), to(turn, 0, 420)]),
+      nod: () => Animated.sequence([squash(0.86, 130), squash(1.06, 170), settle1()]),
+      spin: () => Animated.sequence([squash(0.88, 110), Animated.parallel([to(y, -size * 0.22, 260, Easing.out(Easing.quad)), to(girth, -1, 300)]), Animated.parallel([to(y, 0, 260, Easing.in(Easing.quad)), to(girth, 1, 300), to(fat, 1, 260)]), squash(0.9, 70), settle1()]),
+      stretch: () => Animated.sequence([squash(0.8, 320), Animated.delay(120), squash(1.15, 520), Animated.delay(480), settle1()]),
+      // rolls away and back again, turning exactly as far as a ball would
+      roll: () => Animated.sequence([squash(0.9, 110), squash(1, 80), Animated.parallel([to(x, -size * 1.4, 680), to(turn, -160, 680)]), Animated.delay(60), Animated.parallel([to(x, 0, 760), to(turn, 0, 760)]), squash(0.9, 80), settle1()]),
+      wave: () => Animated.sequence([Animated.parallel([to(turn, 7, 240), row(hand, [1, -1, 1, -1, 1, 0], 190)]), to(turn, 0, 260)]),
       munch: () => row(hand, [1, 0, 1, 0, 1, 0, 1, 0, 1, 0], 260),
     };
     (moves[name] || moves.nod)().start();
@@ -878,7 +884,7 @@ function Panda({ mood, size = 56, act, wear, skin = 'classic', awake = true, onP
       const close = Animated.sequence([slideTo(shut, 1, 50), Animated.delay(80), slideTo(shut, 0, 70)]);
       (Math.random() < 0.25 ? Animated.sequence([close, Animated.delay(90), slideTo(shut, 1, 50), Animated.delay(70), slideTo(shut, 0, 70)]) : close).start();
       n += 1;
-      if (n % 9 === 0 && mood !== 'sleepy') play('munch');
+      if (n % 6 === 0 && mood !== 'sleepy') play(['stretch', 'munch', 'roll', 'look'][(n / 6 - 1) % 4]);
       t = setTimeout(wink, 2600 + Math.random() * 3800);
     };
     t = setTimeout(wink, 1800);
@@ -889,7 +895,8 @@ function Panda({ mood, size = 56, act, wear, skin = 'classic', awake = true, onP
   const pads = (SKINS[skin] || SKINS.classic)[2], wide = hand.interpolate({ inputRange: [-1, 1], outputRange: ['-24deg', '18deg'] });
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} hitSlop={6} onPress={onPress} onLongPress={onLongPress} disabled={!onPress} style={{ width: size, height: size }}>
-      <Animated.View style={{ width: size, height: size, transform: [{ translateX: x }, { translateY: y }, { translateY: breath.interpolate({ inputRange: [0, 1], outputRange: [0, -2.5] }) }, { rotate: breath.interpolate({ inputRange: [0, 1], outputRange: ['1.5deg', '-2.5deg'] }) }, { rotate: turn.interpolate({ inputRange: [-720, 720], outputRange: ['-720deg', '720deg'] }) }, { scaleY: fat }] }}>
+      <Animated.View style={{ width: size, height: size, transform: [{ translateX: x }, { translateY: y }, { rotate: turn.interpolate({ inputRange: [-720, 720], outputRange: ['-720deg', '720deg'] }) }] }}>
+       <Animated.View style={{ width: size, height: size, transformOrigin: '50% 100%', transform: [{ scaleX: breath.interpolate({ inputRange: [0, 1], outputRange: [1.015, 0.99] }) }, { scaleY: breath.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1.035] }) }, { scaleX: girth }, { scaleY: fat }] }}>
         <Pop on={look}>
           <SvgXml xml={art} width={size} height={size} />
           {look === 'excited' || look === 'sleepy' ? null : <Animated.View style={[fill, { opacity: shut }]}><SvgXml xml={closed} width={size} height={size} /></Animated.View>}
@@ -897,6 +904,7 @@ function Panda({ mood, size = 56, act, wear, skin = 'classic', awake = true, onP
         {wear ? <View pointerEvents="none" style={{ position: 'absolute', left: -size * 0.12, top: -size * 0.42 }}><SvgXml width={size * 1.24} height={size * 1.46} xml={'<svg viewBox="-12 -42 124 146" xmlns="http://www.w3.org/2000/svg">' + hatArt(wear) + '</svg>'} /></View> : null}
         {name === 'wave' ? <Animated.View pointerEvents="none" style={[fill, { transformOrigin: '80% 100%', transform: [{ rotate: wide }] }]}><SvgXml width={size} height={size} xml={over(paw(88, 66, pads))} /></Animated.View> : null}
         {name === 'munch' ? <Animated.View pointerEvents="none" style={[fill, { transform: [{ translateY: hand.interpolate({ inputRange: [0, 1], outputRange: [2, -3] }) }, { rotate: hand.interpolate({ inputRange: [0, 1], outputRange: ['-3deg', '3deg'] }) }] }]}><SvgXml width={size} height={size} xml={over('<g transform="rotate(-14 50 84)"><rect x="16" y="79" width="68" height="9" rx="4" fill="#7fb36c"/><rect x="36" y="77.5" width="3.5" height="12" rx="1.7" fill="#4f8250"/><rect x="60" y="77.5" width="3.5" height="12" rx="1.7" fill="#4f8250"/><path d="M83 82 C90 71 97 72 100 74 C97 83 90 87 83 82Z" fill="#7fb36c"/></g>' + paw(26, 88, pads) + paw(74, 84, pads))} /></Animated.View> : null}
+       </Animated.View>
       </Animated.View>
       {doing && PUFFS[name] ? <Puffs key={doing.key} kind={PUFFS[name]} size={size} /> : null}
     </Pressable>
@@ -2537,6 +2545,8 @@ function OptionsSheet({ set, db, onRestore, bills, phone, onOpen, onCalendar, on
       {daily('mood', 'Ask how my day was')}
       <Btn label="Send a test" onPress={test} />
       {msg ? <Text style={[s.hint, { marginTop: 10, marginBottom: 0 }]}>{msg}</Text> : null}
+      <Text style={s.sec}>Wake-up alarm</Text>
+      <Row label="Show it on Home from"><When label="Show the alarm on Home from" mode="time" value={minsAt(Date.now(), set.wakeFrom)} onPick={(at1) => onChange({ wakeFrom: minuteOf(at1) })} /></Row>
       <Text style={s.sec}>iPhone calendar</Text>
       <CalendarOptions set={set} phone={phone} onAllow={onCalendar} onChange={onChange} />
       <Text style={s.sec}>Touch</Text>
@@ -2938,7 +2948,7 @@ function BillForm({ bill, last, saver, onDelete, change }) {
 // ---------- what is kept of every day, for the month and the year ----------
 // days: { '2027-1-12': { m: how it was 1-5 (0 = skipped), t: a line about it, r: reminders, s: routine steps, e: events, h: minutes of events, f: focus minutes, p: put off, u: minute of getting up } }
 // years: { 2027: { hours: [24], top: { topic: { t: title, n, k: 'r' or 'e' } } } } . Kept apart from the items, so deleting one later changes nothing.
-const MOODS = [['', ''], ['Awful', '#3f6fe0'], ['Bad', '#8fb4f2'], ['Okay', '#d9cfbb'], ['Good', '#f3c56b'], ['Great', '#ef8f4e']];
+const MOODS = [['', ''], ['Awful', '#3f6fe0'], ['Bad', '#8fb4f2'], ['Okay', '#bfe2b6'], ['Good', '#f3c56b'], ['Great', '#ef8f4e']];
 const moodInk = (m) => (m === 1 ? '#ffffff' : '#1c2340');
 function addTo(d, t, p) {
   const k = dayKey(t), x = { ...((d.days || {})[k] || {}) };
@@ -3057,26 +3067,105 @@ function moodRings(db, now) {
 }
 
 // ---------- how the day was, on screen ----------
-const TEARS = '<path d="M31 69 q-4.5 7 0 10 q4.5 -3 0 -10z M69 69 q-4.5 7 0 10 q4.5 -3 0 -10z" fill="#58b7ff" stroke="#ffffff" stroke-width="0.8"/>';
-const moodFace = (m, skin) => face(['', 'worried', 'worried', 'happy', 'proud', 'excited'][m], skin).replace('</svg>', (m === 1 ? TEARS : '') + '</svg>');
-function MoodRow({ value, skin, onPick }) {
+/** Five pandas that can be told apart at a glance: ears, brows, eyes and mouth all change. They are always the classic one, so the moods look the same with every skin. */
+const MOOD_ART = (() => {
+  const W = '#ffffff', ink = K;
+  const ears = (x, y, tilt = 0) => [[x, y, -tilt], [100 - x, y, tilt]].map(([cx, cy, a]) => '<g transform="rotate(' + a + ' ' + cx + ' ' + cy + ')">' + oval(cx, cy, 13, 13 + Math.abs(tilt) / 6, ink) + oval(cx, cy + 1, 6.5, 7, '#57525f') + '</g>').join('');
+  const head = oval(50, 56, 41, 38, W) + patches(ink), nose = oval(50, 68, 3.8, 2.7, ink);
+  const open = (dy, big = 1) => [36, 64].map((x) => oval(x, 60, 5.8 * big, 6.6 * big, '#0b0b0f') + ball(x + 1.9, 57.4 + dy, 2.5 * big, W) + ball(x - 2, 62.6 + dy / 2, 1.1 * big, W)).join('');
+  const brows = (up, h) => draw('M27 ' + (h + up) + ' L42 ' + h + ' M73 ' + (h + up) + ' L58 ' + h, ink, 3.2);
+  const cheeks = (a, c = '#ff8fae') => oval(22, 72, 7, 4.6, c, ' fill-opacity="' + a + '"') + oval(78, 72, 7, 4.6, c, ' fill-opacity="' + a + '"');
+  const star = (x, y, z) => path('M' + [[0, -1], [0.3, -0.3], [1, 0], [0.3, 0.3], [0, 1], [-0.3, 0.3], [-1, 0], [-0.3, -0.3]].map(([p, q]) => n1(x + p * z) + ' ' + n1(y + q * z)).join(' L') + 'z', '#ffdf5e', ' stroke="#a8641a" stroke-width="1" stroke-linejoin="round"');
+  return ['',
+    ears(12, 38, 38) + head + path('M30 63 h10 l1.5 26 q-6.5 5 -13 0z M60 63 h10 l1.5 26 q-6.5 5 -13 0z', '#3f9bff', ' fill-opacity="0.85"') + draw('M29 60 q7 6 14 0 M57 60 q7 6 14 0', W, 3.2) + brows(7, 40) + nose + path('M39 88 Q50 68 61 88 Q50 83.5 39 88z', ink),
+    ears(16, 30, 18) + head + open(4) + brows(5, 42) + nose + draw('M41 82 Q50 73 59 82', ink, 3.4) + path('M25 69 q-5.5 8 0 11.5 q5.5 -3.5 0 -11.5z', '#3f9bff'),
+    ears(22, 24) + head + cheeks(0.35) + open(0) + nose + draw('M42 78 H58', ink, 3.4),
+    ears(22, 22) + head + cheeks(0.8) + open(0, 1.12) + nose + draw('M38 73 Q50 87 62 73', ink, 3.6),
+    ears(24, 18, -10) + head + cheeks(1) + draw('M29 62 Q36 52 43 62 M57 62 Q64 52 71 62', W, 3.6) + nose + path('M35 72.5 H65 Q63 92 50 92 Q37 92 35 72.5z', ink) + path('M41 85 Q50 78 59 85 Q56 90.5 50 90.5 Q44 90.5 41 85z', '#ff7d9c') + star(91, 18, 9) + star(6, 42, 6.5),
+  ];
+})();
+const moodFace = (m) => '<svg viewBox="-7 -3 114 114" xmlns="http://www.w3.org/2000/svg">' + MOOD_ART[m] + '</svg>';
+function MoodRow({ value, onPick }) {
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 4 }}>{[1, 2, 3, 4, 5].map((m) => (
       <Press key={m} accessibilityLabel={MOODS[m][0]} accessibilityState={{ selected: value === m }} box={{ flex: 1 }} onPress={() => { buzz(); onPick(m); }} style={{ alignItems: 'center', paddingVertical: 8, borderRadius: 16, backgroundColor: value === m ? MOODS[m][1] : 'transparent' }}>
-        <SvgXml width={42} height={42} xml={moodFace(m, skin)} /><Text style={{ marginTop: 5, fontSize: 13, fontWeight: '600', color: value === m ? moodInk(m) : C.text }}>{MOODS[m][0]}</Text>
+        <SvgXml width={44} height={44} xml={moodFace(m)} /><Text style={{ marginTop: 5, fontSize: 13, fontWeight: '600', color: value === m ? moodInk(m) : C.text }}>{MOODS[m][0]}</Text>
       </Press>
     ))}</View>
   );
 }
-function DayAsk({ ask, skin, onPick, onSkip }) {
+/** The evening question, on the whole screen. The panda you tap rolls into its day in the calendar and colours it. */
+function DayScreen({ db, ask, look, onPick, onSkip, onDone }) {
+  const inset = useSafeAreaInsets(), { width, height } = useWindowDimensions(), [m, setM] = useState(0), breath = useSway(1500, !m);
+  const leave = useRef(new Animated.Value(0)).current, go = useRef(new Animated.Value(0)).current, land = useRef(new Animated.Value(0)).current, words = useRef(new Animated.Value(0)).current, out = useRef(new Animated.Value(1)).current;
+  const day = keyDay(ask.k), [weeks] = useState(() => weeksOf(db, day).map((w) => w.list.map((x) => ({ x, here: x.getMonth() === day.getMonth(), v: x.getMonth() === day.getMonth() ? moodOn(db, x) : 0 }))));
+  // every place is worked out instead of measured, so the panda always lands exactly on its day
+  const wide = Math.min(width - 36, 480), left = (width - wide) / 2, top = inset.top + 104, gap = 10, tall = Math.min(128, (height - top - inset.bottom - 24 - gap * 4) / 5), big = Math.min(92, tall - 14);
+  const cell = wide / 7, rowH = Math.min(56, cell + 4), gridTop = Math.max(inset.top + 130, (height - weeks.length * rowH) / 2 - 20), col = (day.getDay() + 6) % 7, row = weeks.findIndex((w) => sameDay(w[col].x, day));
+  const from = { x: left + 18 + big / 2, y: top + (5 - (m || 1)) * (tall + gap) + tall / 2 }, to = { x: left + cell * (col + 0.5), y: gridTop + rowH * (row + 0.5) };
+  const close = useRef(onDone), leaving = useRef(false);
+  close.current = onDone;
+  const shut = (fn) => { if (leaving.current) return; leaving.current = true; slideTo(out, 0, 260).start(() => fn()); };
+  function pick(n) {
+    if (m || leaving.current) return;
+    buzz(); setM(n); onPick(n);
+    const time = (v, duration, easing) => Animated.timing(v, { toValue: 1, duration: ms(duration), easing: Easing.inOut(easing), useNativeDriver: true });
+    Animated.sequence([time(leave, 320, Easing.quad), Animated.delay(ms(120)), time(go, 950, Easing.cubic)]).start(({ finished }) => {
+      if (!finished) return;
+      cheer();
+      springTo(land, 1).start(); slideTo(words, 1, 420).start();
+    });
+  }
+  useEffect(() => { if (!m) return undefined; const t = setTimeout(() => shut(() => close.current()), 4600); return () => clearTimeout(t); }, [m]);
+  const gone = leave.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }), month = MONTHS[day.getMonth()], same = m ? 1 + weeks.flat().filter((c) => c.v === m && !sameDay(c.x, day)).length : 0;
+  const arc = [0, 0.25, 0.5, 0.75, 1];
   return (
-    <Appear style={[s.card, { padding: 14, marginBottom: 16 }]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}><Text style={[s.itemT, { flex: 1, fontSize: 18 }]}>{ask}</Text><Pressable accessibilityRole="button" accessibilityLabel="Skip this day" hitSlop={12} onPress={() => { buzz(); onSkip(); }}><Ionicons name="close" size={20} color={C.dim} /></Pressable></View>
-      <MoodRow skin={skin} onPick={onPick} />
-    </Appear>
+    <Animated.View accessibilityViewIsModal testID="day-screen" style={[StyleSheet.absoluteFill, { backgroundColor: C.bg, opacity: out }]}>
+      <LinearGradient colors={C.glow} locations={[0, 0.4, 0.6, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />
+      <Backdrop look={look} on={db.set.alive} />
+      <Animated.View pointerEvents={m ? 'none' : 'auto'} style={{ position: 'absolute', left, width: wide, top: inset.top + 14, opacity: gone }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Skip this day" hitSlop={14} style={{ alignSelf: 'flex-end' }} onPress={() => { buzz(); shut(onSkip); }}><Text style={s.link}>Skip</Text></Pressable>
+        <Text style={{ color: C.text, fontSize: 30, fontWeight: '700', textAlign: 'center', marginTop: 6 }}>{ask.ask}</Text>
+      </Animated.View>
+      {[5, 4, 3, 2, 1].map((n, i) => (
+        <Animated.View key={n} pointerEvents={m ? 'none' : 'auto'} style={{ position: 'absolute', left, width: wide, top: top + i * (tall + gap), height: tall, opacity: gone, transform: [{ scale: leave.interpolate({ inputRange: [0, 1], outputRange: [1, 0.93] }) }] }}>
+          <Appear i={i}><Press accessibilityLabel={MOODS[n][0]} onPress={() => pick(n)} style={{ height: tall, borderRadius: 28, backgroundColor: MOODS[n][1], flexDirection: 'row', alignItems: 'center', paddingLeft: 18, gap: 18 }}>
+            <Animated.View style={{ width: big, height: big, opacity: m === n ? 0 : 1, transformOrigin: '50% 100%', transform: [{ scaleY: breath.interpolate({ inputRange: [0, 1], outputRange: i % 2 ? [1, 1.05] : [1.05, 1] }) }] }}><SvgXml width={big} height={big} xml={moodFace(n)} /></Animated.View>
+            <Text style={{ fontSize: 26, fontWeight: '800', color: moodInk(n) }}>{MOODS[n][0]}</Text>
+          </Press></Appear>
+        </Animated.View>
+      ))}
+      {m ? (
+        <>
+          <Animated.View pointerEvents="none" style={{ position: 'absolute', left, width: wide, top: gridTop - 82, height: 82, opacity: leave }}>
+            <Text style={{ color: C.text, fontSize: 30, fontWeight: '700', textAlign: 'center' }}>{month}</Text>
+            <View style={{ flexDirection: 'row', position: 'absolute', left: 0, right: 0, bottom: 6 }}>{[1, 2, 3, 4, 5, 6, 0].map((i) => <Text key={i} style={[s.mw, { color: C.text }]}>{DAY_NAMES[i]}</Text>)}</View>
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={{ position: 'absolute', left, width: wide, top: gridTop, opacity: leave }}>{weeks.map((w, k) => (
+            <View key={k} style={{ flexDirection: 'row', height: rowH }}>{w.map(({ x, here, v }, c) => {
+              const me = k === row && c === col;
+              return <View key={c} style={{ flex: 1, padding: 2 }}>{here ? (
+                <View style={{ flex: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: v && !me ? MOODS[v][1] : C.card, borderWidth: 1, borderColor: C.line, opacity: x > day ? 0.5 : 1 }}>
+                  {me ? <Animated.View style={[StyleSheet.absoluteFill, { borderRadius: 14, backgroundColor: MOODS[m][1], opacity: land.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 1], extrapolate: 'clamp' }), transform: [{ scale: land.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1.06] }) }] }]} /> : <Text style={{ fontSize: 16, fontWeight: '600', color: v ? moodInk(v) : C.text }}>{x.getDate()}</Text>}
+                </View>) : null}</View>;
+            })}</View>
+          ))}</Animated.View>
+          <Animated.View pointerEvents="none" style={{ position: 'absolute', left: to.x - cell * 0.75, top: to.y - cell * 0.75, width: cell * 1.5, height: cell * 1.5, borderRadius: cell, borderWidth: 4, borderColor: MOODS[m][1], opacity: land.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 0], extrapolate: 'clamp' }), transform: [{ scale: land.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1.5] }) }] }} />
+          <Animated.View pointerEvents="none" testID="flying" style={{ position: 'absolute', left: from.x - big / 2, top: from.y - big / 2, width: big, height: big, borderRadius: big / 2, backgroundColor: MOODS[m][1], transform: [
+            { translateX: go.interpolate({ inputRange: [0, 1], outputRange: [0, to.x - from.x] }) },
+            { translateY: go.interpolate({ inputRange: arc, outputRange: arc.map((p) => (to.y - from.y) * p - 280 * p * (1 - p)) }) },
+            { rotate: go.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) },
+            { scale: go.interpolate({ inputRange: [0, 0.25, 1], outputRange: [1, 1.12, (cell - 10) / big] }) }] }}><SvgXml width={big} height={big} xml={moodFace(m)} /></Animated.View>
+          <Animated.View style={{ position: 'absolute', left, width: wide, top: gridTop + weeks.length * rowH + 22, alignItems: 'center', opacity: words }}>
+            <Text style={[s.body, { textAlign: 'center', fontSize: 18, lineHeight: 26, marginBottom: 18 }]}>{m < 3 ? 'Thank you for telling me. Tomorrow is a new day.' : 'That makes ' + same + ' ' + MOODS[m][0].toLowerCase() + (same === 1 ? ' day' : ' days') + ' in ' + month + '.'}</Text>
+            <Btn label="Close" kind="blue" onPress={() => shut(onDone)} />
+          </Animated.View>
+        </>
+      ) : null}
+    </Animated.View>
   );
 }
-function MonthSheet({ db, now, start, skin, onSet, onYear, onClose }) {
+function MonthSheet({ db, now, start, onSet, onYear, onClose }) {
   const [at, setAt] = useState(() => { const d = new Date(start); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }), [pick, setPick] = useState(sameDay(start, now) ? dayKey(now) : ''), words = useRef(null);
   const d = new Date(at), weeks = weeksOf(db, at), last = at >= new Date(new Date(now).getFullYear(), new Date(now).getMonth(), 1).getTime(), day = pick ? db.days[pick] || {} : null;
   const keep = () => { if (words.current && words.current.k) onSet(words.current.k, { t: words.current.t.trim() }); words.current = null; };
@@ -3101,7 +3190,7 @@ function MonthSheet({ db, now, start, skin, onSet, onYear, onClose }) {
       {day ? (
         <Appear key={pick} style={[s.card, { backgroundColor: 'transparent', padding: 12, marginBottom: 14 }]}>
           <Text style={[s.itemT, { marginBottom: 4 }]}>{dayLabel(keyDay(pick))}</Text>{did ? <Text style={[s.dim, { marginBottom: 4 }]}>{did}</Text> : null}
-          <MoodRow value={day.m} skin={skin} onPick={(m) => onSet(pick, { m })} />
+          <MoodRow value={day.m} onPick={(m) => onSet(pick, { m })} />
           <TextInput accessibilityLabel="A line about the day" defaultValue={day.t || ''} onChangeText={(t) => { words.current = { k: pick, t }; }} onBlur={keep} placeholder="Something to remember? (optional)" placeholderTextColor={C.dim} maxLength={140} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} style={[s.input, { fontSize: 16, marginTop: 10, marginBottom: 0 }]} />
         </Appear>
       ) : null}
@@ -3259,7 +3348,7 @@ function moodOf(db, now) {
   const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type !== 'event' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
   return lateOnes(db.items, now).length ? 'worried' : done && !open ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
 }
-function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, onBills, onMail, onMood, change, ...rest }) {
+function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, onBills, onMail, change, ...rest }) {
   const hrs = new Date(now).getHours(), bed = db.routine.length && hrs >= 4 && hrs < 12 && !(db.up.at && sameDay(db.up.at, now)) && (db.alarms.length || db.up.at), alarm = nextAlarms(db, now)[0];
   const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
   const open = today.filter((x) => !x.done && (x.type !== 'event' || x.end > now));
@@ -3268,14 +3357,13 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
   const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
   const tip = next && notesFor(rest.notes, next)[0];
   const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
-  const mood = moodOf(db, now), asked = sameDay(day, now) ? dayToAsk(db, now) : null, due = sameDay(day, now) ? dueSoon(db.bills, now) : [];
+  const mood = moodOf(db, now), due = sameDay(day, now) ? dueSoon(db.bills, now) : [];
   const hello = hr < 5 ? 'Still up?' : hr < 12 ? 'Morning!' : hr < 18 ? 'Hey!' : 'Evening!';
   const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.');
   const slipped = (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
   return (
     <>
       <Head title={db.set.name.trim() ? 'Hi ' + db.set.name.trim() : 'My day'}>
-        <Press onPress={() => go('focus')} style={s.pillBtn}><Ionicons name="radio-button-on" size={17} color={C.blue} /><Text style={s.pillBtnT}>Focus</Text></Press>
         <MailButton db={db} now={now} onPress={onMail} />
         <Press accessibilityLabel="Options" onPress={options} style={s.round}><Ionicons name="settings-outline" size={21} color={C.blue} /></Press>
       </Head>
@@ -3302,7 +3390,6 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
       {sameDay(day, now) ? (
         <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || <>{say}{next ? <> Up next: <Text style={s.hot}>{next.title}</Text> at {hm(next.at)}.{tip ? <> Your note: “{clip(noteGist(tip), 60)}”</> : null}</> : null}{slipped}</>}</Text></View></View>
       ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
-      {asked ? <DayAsk key={asked.k} ask={asked.ask} skin={pal.skin} onPick={(m) => onMood(asked.k, m)} onSkip={() => onMood(asked.k, 0)} /> : null}
       {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
       {sameDay(day, now) && bed ? (
         <View style={[s.card, s.item, { marginBottom: 14 }]}><Ionicons name="sunny" size={24} color={C.gold} />
@@ -3310,7 +3397,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
       ) : null}
       <DayList db={db} day={day} now={now} {...rest} />
       {due.length ? <><Text style={s.h2}>Payments</Text>{due.map((x) => <PayCard key={x.b.id + x.k} due={x} change={change} onOpen={onBills} />)}</> : null}
-      {sameDay(day, now) ? (
+      {sameDay(day, now) && (minuteOf(now) >= db.set.wakeFrom || hrs < 4 || db.snooze.at > now) ? (
         <Press accessibilityLabel="Wake-up alarm" onPress={onWake} style={[s.card, s.item, { marginTop: 6 }]}><Ionicons name="alarm-outline" size={22} color={C.gold} />
           <Text style={[s.body, { flex: 1 }]}>{alarm ? (db.snooze.at === alarm ? 'Rings again at ' : 'Alarm ' + dayLabel(alarm).toLowerCase() + ' at ') + hm(alarm) : 'Set a wake-up alarm'}</Text><Ionicons name="chevron-forward" size={18} color={C.dim} /></Press>
       ) : null}
@@ -3434,7 +3521,7 @@ function Focus({ db, now, start, change, end }) {
 }
 
 // ---------- the app ----------
-const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, textOk: false, device: '', cal: false, calOff: [], lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260, mood: true, moodAt: 1230 };
+const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, textOk: false, device: '', cal: false, calOff: [], lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260, mood: true, moodAt: 1230, wakeFrom: 1200 };
 const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {}, learn: LEARN, bills: [], mail: { seen: [], log: [] }, days: {}, years: {}, tally: 0, folders: [['school', 'School'], ['home', 'Home'], ['ideas', 'Ideas']].map(([id, name]) => ({ id, name })),
   routine: [['Drink a glass of water', 2], ['Wash up and brush teeth', 10], ['Get dressed', 10], ['Have breakfast', 15]].map(([title, min], i) => ({ id: 'r' + i, title, min })) };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
@@ -3454,6 +3541,7 @@ function Main() {
   const [folder, setFolder] = useState('');
   const seen = useRef(null);
   const saving = useRef(Promise.resolve()), lastTap = useRef({ t: 0 });
+  const [rating, setRating] = useState(null); // the evening question, while it is on the screen
   const [held, setHeld] = useState(null); // the note being held, and where
   const [phoneCal, setPhoneCal] = useState({ events: [], calendars: [], problem: '', denied: false });
   const [calLook, setCalLook] = useState(0); // counts up when the calendar should be read again
@@ -3564,6 +3652,9 @@ function Main() {
     return () => clearTimeout(t);
   }, [act && act.key]);
 
+  // it waits until nothing else is open
+  const asked = db ? dayToAsk(db, now) : null, calm = !!asked && !rating && !sheet && !menu && !held && !focusOn && !ringing(db, now);
+  useEffect(() => { if (!calm) return; const { days } = db; Keyboard.dismiss(); setRating({ ...asked, undo: () => setDb((d) => ({ ...d, days: { ...d.days, [asked.k]: days[asked.k] || {} } })) }); }, [calm]);
   if (broken) return <View style={s.center}><Text style={s.body}>Your saved data could not be opened. Nothing was changed.</Text><Btn label="Try again" kind="blue" onPress={load} /></View>;
   if (!db) return <View style={s.center}><ActivityIndicator color={C.blue} /></View>;
 
@@ -3697,7 +3788,7 @@ function Main() {
     const way = how || (x.type === 'reminder' && x.at - t > 5 * MIN ? 'early' : 'done');
     if (done) { cheer(); setFly({ key: Date.now(), text: '+' + pts + ' XP' }); } else buzz();
     const left = onDate(all.items, Date.now()).filter((y) => !y.done && y.id !== x.id).length;
-    react(!done ? 'shake' : left ? 'hop' : 'party', !done ? '' : left ? 'Yes! ' + left + ' to go.' : 'All done for today! I am so proud.');
+    react(!done ? 'look' : left ? ['hop', 'roll', 'spin', 'stretch'][left % 4] : 'party', !done ? '' : left ? 'Yes! ' + left + ' to go.' : 'All done for today! I am so proud.');
     smooth();
     setNow(Date.now());
     finish(x.id, done, pts, way);
@@ -3706,7 +3797,7 @@ function Main() {
   function remove(kind, x) {
     setDb((d) => ({ ...d, [kind]: d[kind].filter((y) => y.id !== x.id) }));
     const old = db[kind].find((y) => y.id === x.id) || x;
-    react('shake');
+    react('look');
     setToast({ text: 'Deleted', undo: () => { smooth(); setDb((d) => ({ ...d, [kind]: put(d[kind], old) })); } });
   }
   function removeItem(x, all) {
@@ -3762,20 +3853,12 @@ function Main() {
     setToast({ text: done ? 'Nice work' + (pts ? ', +' + pts + ' XP' : '') : 'Stopped. Pick what is next.' });
   }
 
-  function rateDay(k, m) {
-    const undo = undoTo();
-    smooth(); setNow(Date.now());
-    setDb((d) => setMood(d, k, { m }));
-    if (!m) { setToast({ text: 'Skipped', undo }); return; }
-    cheer();
-    react(m > 3 ? 'party' : m < 3 ? 'pet' : 'nod', m > 3 ? 'That makes me happy!' : m < 3 ? 'Thank you for telling me. Tomorrow is a new day.' : 'Okay days count too.');
-    setToast({ text: 'Saved as ' + MOODS[m][0].toLowerCase(), undo });
-  }
+  const rated = (text) => { const { undo } = rating; setRating(null); setToast({ text, undo }); };
   const addFix = (q, words) => { cheer(); react('nod'); change((d) => addRule(d, q), words); };
   const tabW = (width - 36) / TABS.length;
   const pal = { mood: moodOf(all, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
   const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
-  const list = { notes: db.notes, onNote: openNote, rules: db.learn.rules, change, onBills: () => { buzz(); setSheet({ bills: true }); }, onMonth: () => { buzz(); setSheet({ month: day }); }, onMood: rateDay, onMail: () => { buzz(); setSheet({ mail: true }); }, onToggle: (x) => toggle(x), onAnswer: answerTo, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
+  const list = { notes: db.notes, onNote: openNote, rules: db.learn.rules, change, onBills: () => { buzz(); setSheet({ bills: true }); }, onMonth: () => { buzz(); setSheet({ month: day }); }, onMail: () => { buzz(); setSheet({ mail: true }); }, onToggle: (x) => toggle(x), onAnswer: answerTo, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
@@ -3784,7 +3867,7 @@ function Main() {
       <Animated.ScrollView ref={pager} testID="pager" horizontal pagingEnabled bounces={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16} style={{ flex: 1 }}
         onScrollBeginDrag={() => { target.current = null; }} onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], { useNativeDriver: NATIVE, listener: onSlide })}>
         {TABS.map(([k]) => (
-          <View key={k} style={{ width }} accessibilityElementsHidden={tab !== k} aria-hidden={tab !== k}>
+          <View key={k} style={NATIVE ? { width } : { width, height }} accessibilityElementsHidden={tab !== k} aria-hidden={tab !== k}>
             <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets directionalLockEnabled showsVerticalScrollIndicator={false}
               contentContainerStyle={{ flexGrow: 1 }}>
               <Pressable accessible={false} focusable={false} onPress={(e) => emptyTap(k, e)} style={{ flexGrow: 1, paddingTop: inset.top + 10, paddingHorizontal: 18, paddingBottom: inset.bottom + 170, maxWidth: 640, width: '100%', alignSelf: 'center' }}>
@@ -3829,12 +3912,13 @@ function Main() {
         onClose={(made) => { setSheet(null); if (made) { react('nod', 'Noted!'); if (!sheet.note.on) go('notes'); } }} onDelete={(n, quietly) => { if (quietly) setDb((d) => ({ ...d, notes: d.notes.filter((x) => x.id !== n.id) })); else remove('notes', n); }} /> : null}
       {sheet && sheet.folders ? <FoldersSheet folders={db.folders} notes={db.notes} onClose={() => setSheet(null)} onChange={setFolders} /> : null}
       {sheet && sheet.say ? <SaySheet onClose={() => setSheet(null)} onItem={saveItem} onNote={saveNote} /> : null}
+      {rating ? <DayScreen key={rating.k} db={db} ask={rating} look={theme} onPick={(m) => { setDb((d) => setMood(d, rating.k, { m })); setRating((q) => ({ ...q, m })); }} onSkip={() => { setDb((d) => setMood(d, rating.k, { m: 0 })); rated('Skipped'); }} onDone={() => { setNow(Date.now()); rated('Saved as ' + MOODS[rating.m][0].toLowerCase()); }} /> : null}
       {alarmNow ? <WakeScreen db={all} now={now} look={theme} pal={pal} onUp={iAmUp} onSnooze={nap} /> : null}
       {sheet && sheet.wake ? <WakeSheet db={db} now={now} onChange={putDb} onClose={() => setSheet(null)} onTest={() => { const t = Date.now(); setDb((d) => ({ ...d, snooze: { at: t + MIN, set: t, test: true } })); setToast({ text: 'Rings at ' + hm(t + MIN) + '. Lock your iPhone to try it.' }); }} /> : null}
       {sheet && sheet.event ? <PhoneEventSheet x={sheet.event} onRule={addFix} notes={db.notes} onNote={openNote} onClose={() => setSheet(null)} onHide={(c) => { setOption({ calOff: [...db.set.calOff, c.id] }); setToast({ text: '“' + c.title + '” is hidden', undo: () => setDb((d) => ({ ...d, set: { ...d.set, calOff: d.set.calOff.filter((k) => k !== c.id) } })) }); }} /> : null}
       {sheet && sheet.photo ? <PhotoSheet set={db.set} items={all.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
       {sheet && sheet.mail ? <MailSheet db={all} now={now} pal={pal} onOpen={setSheet} onBills={() => setSheet({ bills: true })} onSeen={(keys) => setDb((d) => ({ ...d, mail: { ...d.mail, seen: [...d.mail.seen, ...keys.filter((k) => !d.mail.seen.includes(k))].slice(-80) } }))} onClose={() => setSheet(null)} change={(fn, words) => { const undo = change(fn, words); setToast(null); return undo; }} /> : null}
-      {sheet && sheet.month ? <MonthSheet db={db} now={now} start={sheet.month} skin={db.set.skin} onSet={(k, p) => { smooth(); setDb((d) => setMood(d, k, p)); }} onYear={(y) => setSheet({ year: y })} onClose={() => setSheet(null)} /> : null}
+      {sheet && sheet.month ? <MonthSheet db={db} now={now} start={sheet.month} onSet={(k, p) => { smooth(); setDb((d) => setMood(d, k, p)); }} onYear={(y) => setSheet({ year: y })} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.year ? <YearShow db={all} y={sheet.year} now={now} pal={pal} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.knows ? <KnowsSheet db={db} change={change} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.bills ? <BillsSheet db={db} now={now} start={sheet.bills === true ? null : sheet.bills} change={change} onClose={() => setSheet(null)} /> : null}
