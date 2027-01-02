@@ -1066,10 +1066,10 @@ function Btn({ label, air, onPress, kind = 'grey', flex, disabled }) {
     </Press>
   );
 }
-function Chip({ label, on, air, small, onPress, color = C.blue }) {
+function Chip({ label, on, air, onPress, color = C.blue }) {
   return (
-    <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, small && { paddingHorizontal: 7 }, air && s.air, on && { backgroundColor: color }]}>
-      <Text style={[s.chipT, small && { fontSize: 13 }, on && { color: color === C.orange ? C.onOrange : C.onBlue }]}>{label}</Text>
+    <Press accessibilityState={{ selected: !!on }} onPress={() => { buzz(); onPress(); }} style={[s.chip, air && s.air, on && { backgroundColor: color }]}>
+      <Text style={[s.chipT, on && { color: color === C.orange ? C.onOrange : C.onBlue }]}>{label}</Text>
     </Press>
   );
 }
@@ -1077,7 +1077,7 @@ function IconBtn({ name, label, onPress, color = C.blue }) {
   return <Press accessibilityLabel={label} hitSlop={6} onPress={onPress} style={s.icon}><Ionicons name={name} size={22} color={color} /></Press>;
 }
 function Head({ title, children }) {
-  return <View style={s.head}><Text style={s.h1} numberOfLines={1}>{title}</Text>{children}</View>;
+  return <View style={s.head}><Text style={s.h1} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{title}</Text>{children}</View>;
 }
 /** Slides up, follows the finger down. `onAction` returns what to do once it has closed, or nothing to stay open. */
 /** `tall` fills the screen, `footer` stays above the keyboard, `fixed` does not scroll, `corner` replaces the action, `onLeft` goes back instead of closing. */
@@ -1194,7 +1194,7 @@ function ItemSheet({ item, notes, onNote, onAnswer, onRule, onClose, onSave, onD
   }
   return (
     <Sheet title={(isNew ? 'New ' : 'Edit ') + item.type} action={isNew ? 'Add' : 'Save'} onClose={onClose} onAction={save}>{(out) => <>
-      {!isNew && item.type === 'reminder' && !item.done && item.at < addDays(Date.now(), 1).getTime() ? <View style={s.wrap}>{ANSWERS.map(([k, l]) => <Chip key={k} label={l} onPress={() => out(() => onAnswer(item, k))} />)}</View> : null}
+      {!isNew && item.type === 'reminder' && !item.done && item.at < addDays(Date.now(), 1).getTime() ? <View style={s.wrap}><Chip label="Not now" onPress={() => out(() => onAnswer(item, 'later'))} /></View> : null}
       <TextInput style={s.input} value={title} onChangeText={(t) => { setTitle(t); setError(''); }} autoFocus={isNew} placeholderTextColor={C.dim}
         placeholder={event ? 'Football practice Friday 16:00' : 'Call mum tomorrow at 17:00'} returnKeyType="done" keyboardAppearance={C.dark ? 'dark' : 'light'} onSubmitEditing={() => { const then = save(); if (then) out(then); }} maxLength={200} />
       {found ? <Text style={s.hint}>{found.at ? 'Time found: ' + dayLabel(found.at) + ' ' + hm(found.at) + '. ' : ''}Saved as “{found.title}”.</Text> : null}
@@ -2646,11 +2646,10 @@ function notNow(d, id, now, items) {
 }
 
 // ---------- the one question a day ----------
-/** What the panda would like to ask now, or null. At most one a day, and not right before or during an event. */
+/** What the panda would like to ask now, or null. At most one a day. It waits in the mail. */
 function questionFor(db, now) {
   const learn = db.learn;
   if (learn.answered === dayKey(now) || !learn.since) return null;
-  if (expand(db.items, now, now + 15 * MIN).some((y) => y.type === 'event' && !y.allDay && !y.done && y.end > now && y.at < now + 15 * MIN)) return null;
   const own = db.items.filter((x) => !x.cal && x.type === 'reminder');
   const free = own.find((x) => x.repeat && !x.quiet && learn.early[x.id] && learn.early[x.id].n >= AGAIN);
   if (free) return { kind: 'letgo', x: free, n: learn.early[free.id].n };
@@ -2707,7 +2706,7 @@ function FixForm({ kind, title, onSave, onBack }) {
   );
 }
 const WHAT = [['did', 'I did it'], ['forgot', 'I forgot'], ['early', 'I started too late'], ['bring', 'I didn’t have something'], ['step', 'I couldn’t get started'], ['changed', 'Plans changed']];
-/** The panda's question on Home. `change` gets a function from the saved data to the new saved data, and words for the message. */
+/** The panda's question, in the mail. `change` gets a function from the saved data to the new saved data, and words for the message. */
 function PandaAsks({ q, db, now, pal, change }) {
   const [step, setStep] = useState('ask'), [min, setMin] = useState(null);
   const title = q.kind === 'late' ? q.b.name : q.x.title, near1 = useMemo(() => (q.kind === 'slip' ? betterMinute(db.learn.taps, q.x, now, db.items) : null), [q.k]);
@@ -2720,7 +2719,7 @@ function PandaAsks({ q, db, now, pal, change }) {
   };
   const at = min !== null ? min : near1 && near1.m;
   return (
-    <Appear style={[s.card, { padding: 15, marginBottom: 16, borderColor: C.gold, borderWidth: 1.5 }]}>
+    <Appear style={[s.card, { padding: 15, marginBottom: 16, backgroundColor: 'transparent', borderColor: C.gold, borderWidth: 1.5 }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }}>
         <Panda label="Panda asking" size={46} mood={q.kind === 'slip' ? 'happy' : 'proud'} skin={pal.skin} wear={pal.wear} />
         <Text style={[s.body, { flex: 1 }]}>{q.kind === 'letgo' ? <>You did <Text style={s.hot}>{title}</Text> {q.n} times without me. Shall I stop reminding you?</>
@@ -2743,6 +2742,31 @@ function PandaAsks({ q, db, now, pal, change }) {
     </Appear>
   );
 }
+/** What waits in the mail: the question of the day, payments that are close and news. `key` is how the red dot knows what was seen. */
+function mailOf(db, now) {
+  const q = questionFor(db, now), due = dueSoon(db.bills, now), name = q && q.kind + (q.k || (q.x || q.b).id);
+  return { q, name, due, keys: [...(q ? ['q' + name + db.learn.answered] : []), ...due.map((p) => 'p' + p.b.id + p.k + (p.days < 0 ? 'late' : '')), ...db.mail.log.filter((l) => l.fresh).map((l) => 'n' + l.id)] };
+}
+const logged = (d, text, more) => ({ ...d, mail: { ...d.mail, log: [{ id: newId(), at: Date.now(), text, ...more }, ...d.mail.log].slice(0, 20) } });
+function MailButton({ db, now, onPress }) {
+  const mail = useMemo(() => mailOf(db, now), [db, now]), fresh = mail.keys.some((k) => !db.mail.seen.includes(k));
+  return <Press accessibilityLabel={fresh ? 'Mail, something new' : 'Mail'} onPress={onPress} style={s.round}><Ionicons name="mail-outline" size={21} color={C.blue} />{fresh ? <View style={{ position: 'absolute', top: 8, right: 8, width: 11, height: 11, borderRadius: 6, backgroundColor: '#ff3b30', borderWidth: 1.5, borderColor: C.card }} /> : null}</Press>;
+}
+function MailSheet({ db, now, pal, change, onSeen, onBills, onClose }) {
+  const mail = mailOf(db, now), [undo, setUndo] = useState(null), { log } = db.mail;
+  useEffect(() => { if (mail.keys.some((k) => !db.mail.seen.includes(k))) onSeen(mail.keys); }, [mail.keys.join()]);
+  const answer = (fn, words) => { const back = change((d) => (words ? logged(fn(d), (mail.q.kind === 'late' ? mail.q.b.name : mail.q.x.title) + ': ' + words) : fn(d)), words); setUndo(() => back); };
+  return (
+    <Sheet title="Mail" left="Close" onClose={onClose}>{(out) => <>
+      {mail.q ? <PandaAsks key={mail.name} q={mail.q} db={db} now={now} pal={pal} change={answer} /> : null}
+      {undo && !mail.q ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 }}><Text style={s.body}>{log[0] && now - log[0].at < 2 * MIN ? 'Got it.' : 'I will ask another day.'}</Text><Pressable accessibilityRole="button" hitSlop={12} onPress={() => { undo(); setUndo(null); }}><Text style={[s.link, { fontWeight: '700' }]}>Undo</Text></Pressable></View> : null}
+      {mail.due.map((p) => <Door key={p.b.id + p.k} icon="card-outline" label={p.b.name + ', ' + money(p.b.cost, p.b.cur)} sub={(p.b.trial && p.k === dayKey(p.b.at) ? 'Free trial ends ' + dayWord(p.days).toLowerCase() : dayWord(p.days))} onPress={() => out(onBills)} />)}
+      {log.length ? <Text style={s.sec}>Earlier</Text> : null}
+      {log.map((l) => <View key={l.id} style={{ flexDirection: 'row', gap: 10, paddingVertical: 8 }}><Ionicons name={l.icon || 'checkmark-circle-outline'} size={18} color={C.gold} /><Text style={[s.body, { flex: 1 }]}>{l.text}</Text><Text style={s.dim}>{dayLabel(l.at)}</Text></View>)}
+      {!mail.q && !undo && !mail.due.length && !log.length ? <View style={{ alignItems: 'center', paddingVertical: 24 }}><Panda label="Panda resting" size={72} mood="happy" skin={pal.skin} wear={pal.wear} /><Text style={[s.dim, { marginTop: 14, textAlign: 'center' }]}>No mail. I write to you here when I notice something.</Text></View> : null}
+    </>}</Sheet>
+  );
+}
 /** "Forgot something" and "I was late", on an event that has begun. */
 function AfterEvent({ x, onRule }) {
   const [kind, setKind] = useState('');
@@ -2762,9 +2786,9 @@ function KnowsSheet({ db, change, onClose }) {
   );
   return (
     <Sheet title="What the panda knows" left="Close" onClose={onClose}>{() => <>
-      <Text style={s.hint}>The panda learns from the buttons you tap on reminders. It stays on your iPhone, and you can change any of it.</Text>
+      <Text style={s.hint}>The panda learns from when you tick reminders or tap “Not now”. It stays on your iPhone, and you can change any of it.</Text>
       <Text style={[s.sec, { marginTop: 0 }]}>Your good times</Text>
-      {good.length < 8 ? Line({ icon: 'time-outline', head: 'Still getting to know you', text: good.length + ' of 8. Tap “Done” when a reminder rings and you do it.' }) : Line({ icon: 'time-outline', head: 'You get most done around ' + top.map((h) => minuteWord(h * 60)).join(' and '), text: '“Not now” brings things back around then.' })}
+      {good.length < 8 ? Line({ icon: 'time-outline', head: 'Still getting to know you', text: good.length + ' of 8. Tick a reminder soon after it rings, when you do it.' }) : Line({ icon: 'time-outline', head: 'You get most done around ' + top.map((h) => minuteWord(h * 60)).join(' and '), text: '“Not now” brings things back around then.' })}
       {topics.map(([k, n, m]) => <View key={k}>{Line({ icon: 'checkmark-circle-outline', head: k.charAt(0).toUpperCase() + k.slice(1), text: 'Works best around ' + minuteWord(Math.round(m / 5) * 5), label: 'Forget the time for ' + k, onDelete: () => change((d) => ({ ...d, learn: { ...d.learn, taps: d.learn.taps.filter((t) => t.k !== k) } })) })}</View>)}
       <Text style={s.sec}>What it does for you</Text>
       {rules.length ? null : <Text style={s.hint}>Nothing yet. When the same thing goes wrong twice, the panda asks what happened and remembers the fix here. You can also tap an event after it starts and choose “Forgot something”.</Text>}
@@ -2934,14 +2958,12 @@ function ItemCard({ x, now, notes, rules, onNote, onToggle, onOpen, onAnswer }) 
           {sub || x.repeat ? <Text style={[s.dim, live && { color: C.blue }]}>{x.repeat ? <Ionicons name="repeat" size={13} color={live ? C.blue : C.dim} /> : null}{x.repeat ? ' ' : ''}{sub}</Text> : null}
           {tied.slice(0, 2).map((n) => <Pressable key={n.id} accessibilityRole="button" accessibilityLabel={'Open note ' + noteName(n)} hitSlop={4} onPress={() => onNote(n)} style={s.tied}><Ionicons name="document-text" size={14} color={C.gold} /><Text numberOfLines={2} style={{ flex: 1, color: C.text, fontSize: 14 }}>{noteGist(n)}</Text></Pressable>)}
           {hints.map(([icon, text]) => <View key={icon} style={s.tied}><Ionicons name={icon} size={14} color={C.gold} /><Text style={{ flex: 1, color: C.text, fontSize: 14 }}>{text}</Text></View>)}
-          {asks ? <View style={[s.fixes, { gap: 4 }]}>{ANSWERS.map(([k, l]) => <Chip key={k} small label={l} onPress={() => onAnswer(x, k)} />)}</View> : null}
+          {asks ? <View style={s.fixes}><Chip label="Not now" onPress={() => onAnswer(x, 'later')} /></View> : null}
         </View>
       </Press>
     </View>
   );
 }
-/** The three buttons on every reminder. None of them needs typing. */
-const ANSWERS = [['done', 'Done'], ['later', 'Not now'], ['early', 'Already did it']];
 function DayList({ db, day, now, ...rest }) {
   const list = onDate(db.items, day).sort((a, b) => (b.allDay ? 1 : 0) - (a.allDay ? 1 : 0) || a.at - b.at);
   if (!list.length) return <Appear key={'empty' + day}><Text style={s.empty}>Nothing planned. Tap + or double-tap here to add something.</Text></Appear>;
@@ -2959,7 +2981,7 @@ function moodOf(db, now) {
   const today = onDate(db.items, now), open = today.some((x) => !x.done && (x.type !== 'event' || x.end > now)), done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
   return lateOnes(db.items, now).length ? 'worried' : done && !open ? 'excited' : hr >= 21 || hr < 6 ? 'sleepy' : done >= 3 ? 'proud' : 'happy';
 }
-function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, onBills, change, ...rest }) {
+function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar, onBills, onMail, change, ...rest }) {
   const hrs = new Date(now).getHours(), bed = db.routine.length && hrs >= 4 && hrs < 12 && !(db.up.at && sameDay(db.up.at, now)) && (db.alarms.length || db.up.at), alarm = nextAlarms(db, now)[0];
   const week = monday(day), today = onDate(db.items, now), span = expand(db.items, week, addDays(week, 7));
   const open = today.filter((x) => !x.done && (x.type !== 'event' || x.end > now));
@@ -2968,7 +2990,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
   const next = open.filter((x) => !x.allDay && x.at > now).sort((a, b) => a.at - b.at)[0];
   const tip = next && notesFor(rest.notes, next)[0];
   const done = today.filter((x) => x.done).length, hr = new Date(now).getHours();
-  const mood = moodOf(db, now), q = sameDay(day, now) ? questionFor(db, now) : null, due = sameDay(day, now) ? dueSoon(db.bills, now) : [];
+  const mood = moodOf(db, now), due = sameDay(day, now) ? dueSoon(db.bills, now) : [];
   const hello = hr < 5 ? 'Still up?' : hr < 12 ? 'Morning!' : hr < 18 ? 'Hey!' : 'Evening!';
   const say = hello + ' ' + (open.length ? open.length + (open.length === 1 ? ' thing' : ' things') + ' today, one at a time.' : done ? 'Everything for today is done.' : 'Nothing planned today.');
   const slipped = (missed.length ? (missed.length === 1 ? ' One reminder' : ' ' + missed.length + ' reminders') + ' slipped past, you can still finish ' + (missed.length === 1 ? 'it.' : 'them.') : '');
@@ -2976,6 +2998,7 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
     <>
       <Head title={db.set.name.trim() ? 'Hi ' + db.set.name.trim() : 'My day'}>
         <Press onPress={() => go('focus')} style={s.pillBtn}><Ionicons name="radio-button-on" size={17} color={C.blue} /><Text style={s.pillBtnT}>Focus</Text></Press>
+        <MailButton db={db} now={now} onPress={onMail} />
         <Press accessibilityLabel="Options" onPress={options} style={s.round}><Ionicons name="settings-outline" size={21} color={C.blue} /></Press>
       </Head>
       <View style={s.weekHead}>
@@ -3001,7 +3024,6 @@ function Home({ db, now, day, setDay, go, options, pal, onUp, onWake, onCalendar
       {sameDay(day, now) ? (
         <View style={s.buddy}><Panda mood={mood} {...pal} /><View style={[s.card, s.bubble]}><Text style={s.body}>{pal.text || <>{say}{next ? <> Up next: <Text style={s.hot}>{next.title}</Text> at {hm(next.at)}.{tip ? <> Your note: “{clip(noteGist(tip), 60)}”</> : null}</> : null}{slipped}</>}</Text></View></View>
       ) : <Text style={s.h2}>{dayLabel(day)}</Text>}
-      {q ? <PandaAsks key={q.kind + (q.k || (q.x || q.b).id)} q={q} db={db} now={now} pal={pal} change={change} /> : null}
       {sameDay(day, now) && older.length ? <><Text style={s.h2}>From earlier days</Text>{older.map((x) => <ItemCard key={x.id} x={x} now={now} {...rest} />)}<Text style={s.h2}>Today</Text></> : null}
       {sameDay(day, now) && bed ? (
         <View style={[s.card, s.item, { marginBottom: 14 }]}><Ionicons name="sunny" size={24} color={C.gold} />
@@ -3133,7 +3155,7 @@ function Focus({ db, now, start, change, end }) {
 
 // ---------- the app ----------
 const SET = { name: '', theme: 'panda', alive: true, skin: 'classic', hat: 'auto', all: false, photoOk: false, textOk: false, device: '', cal: false, calOff: [], lead: 10, haptics: true, brief: false, briefAt: 450, wrap: false, wrapAt: 1260 };
-const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {}, learn: LEARN, bills: [], folders: [['school', 'School'], ['home', 'Home'], ['ideas', 'Ideas']].map(([id, name]) => ({ id, name })),
+const EMPTY = { items: [], notes: [], xp: 0, focus: null, log: { day: '', min: 0 }, set: SET, alarms: [], up: { at: 0 }, snooze: { at: 0, set: 0 }, nap: 9, calDone: {}, learn: LEARN, bills: [], mail: { seen: [], log: [] }, folders: [['school', 'School'], ['home', 'Home'], ['ideas', 'Ideas']].map(([id, name]) => ({ id, name })),
   routine: [['Drink a glass of water', 2], ['Wash up and brush teeth', 10], ['Get dressed', 10], ['Have breakfast', 15]].map(([title, min], i) => ({ id: 'r' + i, title, min })) };
 const TABS = [['home', 'Home', 'today-outline'], ['calendar', 'Calendar', 'calendar-outline'], ['focus', 'Focus', 'radio-button-on-outline'], ['notes', 'Notes', 'document-text-outline']];
 const place = (t) => TABS.findIndex((x) => x[0] === t);
@@ -3247,6 +3269,7 @@ function Main() {
     if (!level) return;
     if (seen.current && level > seen.current) {
       const got = Object.values(SKINS).concat(Object.values(HATS)).filter((x) => x[1] > seen.current && x[1] <= level).map((x) => x[0].toLowerCase());
+      if (got.length && !db.set.all) setDb((d) => logged(d, 'Level ' + level + ' unlocked ' + got.join(' and ') + '. Tap the panda to try.', { icon: 'gift-outline', fresh: true }));
       setAct({ name: 'party', key: Date.now(), text: 'Level ' + level + '!' + (got.length && !db.set.all ? ' New: ' + got.join(' and ') + '. Tap me to try.' : '') });
     }
     seen.current = level;
@@ -3367,12 +3390,13 @@ function Main() {
   }
   const putBack = (id) => { const old = db.items.find((y) => y.id === id.split('@')[0]); return () => { smooth(); setDb((d) => ({ ...d, items: put(d.items, old) })); }; };
   /** Puts back what a tap changed, what the panda learned from it included. */
-  const undoTo = () => { const { items, learn, bills, xp, calDone } = db; return () => { buzz(); smooth(); setDb((d) => ({ ...d, items, learn, bills, xp, calDone })); }; };
+  const undoTo = () => { const { items, learn, bills, mail, xp, calDone } = db; return () => { buzz(); smooth(); setDb((d) => ({ ...d, items, learn, bills, mail, xp, calDone })); }; };
   function change(fn, words) {
     const undo = undoTo();
     setNow(Date.now());
     setDb(fn);
     if (words) setToast({ text: words, undo });
+    return undo;
   }
   function answerTo(x, how) {
     if (how !== 'later') { toggle(x, how); return; }
@@ -3458,7 +3482,7 @@ function Main() {
   const tabW = (width - 36) / TABS.length;
   const pal = { mood: moodOf(all, now), skin: db.set.skin, wear: wears(now, focusOn, db.set.hat), onPress: wardrobe, onLongPress: () => { cheer(); react('pet'); } };
   const away = tab !== 'home', bar = Math.max(inset.bottom, 10);
-  const list = { notes: db.notes, onNote: openNote, rules: db.learn.rules, change, onBills: () => { buzz(); setSheet({ bills: true }); }, onToggle: (x) => toggle(x), onAnswer: answerTo, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
+  const list = { notes: db.notes, onNote: openNote, rules: db.learn.rules, change, onBills: () => { buzz(); setSheet({ bills: true }); }, onMail: () => { buzz(); setSheet({ mail: true }); }, onToggle: (x) => toggle(x), onAnswer: answerTo, onCalendar: showCalendar, onOpen: (x) => setSheet(x.cal ? { event: x } : x.type === 'routine' ? { wake: true } : { item: x }), onUp: iAmUp, onWake: () => { buzz(); setSheet({ wake: true }); } };
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
       <StatusBar barStyle={C.dark ? 'light-content' : 'dark-content'} />
@@ -3516,6 +3540,7 @@ function Main() {
       {sheet && sheet.wake ? <WakeSheet db={db} now={now} onChange={putDb} onClose={() => setSheet(null)} onTest={() => { const t = Date.now(); setDb((d) => ({ ...d, snooze: { at: t + MIN, set: t, test: true } })); setToast({ text: 'Rings at ' + hm(t + MIN) + '. Lock your iPhone to try it.' }); }} /> : null}
       {sheet && sheet.event ? <PhoneEventSheet x={sheet.event} onRule={addFix} notes={db.notes} onNote={openNote} onClose={() => setSheet(null)} onHide={(c) => { setOption({ calOff: [...db.set.calOff, c.id] }); setToast({ text: '“' + c.title + '” is hidden', undo: () => setDb((d) => ({ ...d, set: { ...d.set, calOff: d.set.calOff.filter((k) => k !== c.id) } })) }); }} /> : null}
       {sheet && sheet.photo ? <PhotoSheet set={db.set} items={all.items} pal={pal} onChange={setOption} onClose={() => setSheet(null)} onAdd={addMany} /> : null}
+      {sheet && sheet.mail ? <MailSheet db={all} now={now} pal={pal} onBills={() => setSheet({ bills: true })} onSeen={(keys) => setDb((d) => ({ ...d, mail: { ...d.mail, seen: [...d.mail.seen, ...keys.filter((k) => !d.mail.seen.includes(k))].slice(-80) } }))} onClose={() => setSheet(null)} change={(fn, words) => { const undo = change(fn, words); setToast(null); return undo; }} /> : null}
       {sheet && sheet.knows ? <KnowsSheet db={db} change={change} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.bills ? <BillsSheet db={db} now={now} start={sheet.bills === true ? null : sheet.bills} change={change} onClose={() => setSheet(null)} /> : null}
       {sheet && sheet.wardrobe ? <WardrobeSheet set={db.set} xp={db.xp} mood={pal.mood} now={now} onChange={setOption} onClose={() => setSheet(null)} /> : null}
